@@ -18,7 +18,7 @@
     let recipeSha = store.get('scout:recipeSha') || '';
     const log = [];
     const problems = new Map();           // key -> message (sound plays once per new key)
-    let busy = false, lastCheck = 0, lastError = '', dock = null, timer = null, posted = 0, last = 0;
+    let busy = false, lastCheck = 0, lastError = '', dock = null, timer = null, settleTimer = null, posted = 0, last = 0;
 
     const save = () => { if (shift) store.set(key, shift); };
     const say = (text, kind = 'info') => {
@@ -100,8 +100,9 @@
           const outcome = R.evaluate(v, recipe, shift.me);
           st.reason = outcome.reason;
           if (outcome.result === 'notready') { st.status = 'notready'; continue; }
-          if (!st.firstSeen) st.firstSeen = t;
           const settle = (Number(recipe.ready.settleMinutes) || 0) * 60000;
+          // Rows already posted when the shift starts are claimed at once; only new rows wait.
+          if (!st.firstSeen) st.firstSeen = shift.checked ? t : t - settle;
           const left = st.firstSeen + settle - t;
           if (left > 0 && (outcome.result === 'claim' || outcome.result === 'mine')) { st.status = 'settling'; st.left = left; continue; }
           if (outcome.result === 'claim' || outcome.result === 'mine') {
@@ -120,6 +121,13 @@
           st.status = outcome.result;                              // manual | skip | wait | others | done
           if (outcome.result === 'manual' && R.wantsAlert(outcome, v, recipe)) await alert(r.row, st, v);
         }
+        shift.checked = true;
+        // Check again the moment the next waiting row finishes settling (not a minute later).
+        clearTimeout(settleTimer);
+        const lefts = Object.values(shift.rows).filter(x => x.status === 'settling')
+          .map(x => x.firstSeen + (Number(recipe.ready.settleMinutes) || 0) * 60000 - now());
+        const every = Math.max(1, Number(recipe.session.everyMinutes) || 1) * 60000;
+        if (lefts.length && timer) { const soon = Math.max(1000, Math.min(...lefts) + 1500); if (soon < every) settleTimer = setTimeout(check, soon); }
         // Dock's heartbeat: the time Dock last picked something up.
         const q = queue();
         if (q) { const d = await q.read('status/dock.json'); if (d.found) dock = d.data; }
@@ -188,13 +196,13 @@
       pause(on) { if (shift) { shift.paused = on; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
       end() {
         const text = summary();
-        clearInterval(timer); timer = null;
+        clearInterval(timer); timer = null; clearTimeout(settleTimer);
         if (shift) { store.set('scout:lastSummary', text); store.remove(key); }
         shift = null; say('Shift ended.'); onChange();
         return text;
       },
       setRecipe(r, sha) { recipe = r; recipeSha = sha; store.set('scout:recipe', r); store.set('scout:recipeSha', sha); },
-      stopTimer() { clearInterval(timer); timer = null; },
+      stopTimer() { clearInterval(timer); timer = null; clearTimeout(settleTimer); },
     };
   }
 

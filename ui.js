@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.6.0';
+  const VERSION = '0.6.1';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -29,6 +29,25 @@
   let conn = store.get('scout:conn') || { repo: 's-atanu-spec/scout-queue', token: '' };
   let queueObj = null;
   const queue = () => (conn.token ? (queueObj = queueObj || Q.createQueue(conn)) : null);
+  let connState = conn.token ? 'checking' : 'none', connMsg = '', connAt = 0, editConn = !conn.token;
+  function connStateHtml() {
+    const label = { none: 'Not connected · add your GitHub key', checking: 'Connecting…',
+      ok: 'Connected · checked ' + time(connAt), fail: 'Failed · ' + connMsg }[connState];
+    return `<div class="state ${connState}" role="status"><span class="dot"></span><span>${esc(label)}</span></div>`;
+  }
+  /** Test the key and repo; the result shows in every connection box. */
+  async function checkConn() {
+    if (!conn.token) { connState = 'none'; return paintConn(); }
+    connState = 'checking'; paintConn();
+    const t = await queue().test();
+    connState = t.ok ? 'ok' : 'fail'; connMsg = t.ok ? '' : t.error; connAt = Date.now();
+    paintConn();
+  }
+  function paintConn() {
+    document.querySelectorAll('.connstate').forEach(el => { el.innerHTML = connStateHtml(); });
+    const tb = document.querySelector('[data-act="conn-test"]');
+    if (tb) { tb.disabled = connState === 'checking'; tb.textContent = connState === 'checking' ? 'Testing…' : 'Test'; }
+  }
 
   // ---------- sound: two short beeps, once per new problem ----------
   let audio = null;
@@ -79,6 +98,7 @@
   function setStatus() {
     const s = $('status');
     if (!engine) return;
+    $('sub').textContent = engine.recipe.sheet + ' · ' + engine.recipe.name;
     if (engine.problems.size) { s.className = 'pill bad'; s.textContent = '● Needs attention'; return; }
     if (!engine.shift) { s.className = 'pill'; s.textContent = 'Off shift'; return; }
     if (!running) { s.className = 'pill paused'; s.textContent = 'Shift saved'; return; }
@@ -187,10 +207,9 @@
         <div class="row"><h2 class="grow">Recipe: ${esc(engine.recipe.name)} <span class="faint small">v${esc(engine.recipe.version)}</span></h2><button class="link" data-act="tab" data-v="recipe">Edit</button></div>
         <div class="small" style="display:flex;flex-direction:column;gap:4px">${recipeLines(engine.recipe)}</div>
       </section>
-      <section class="card"><div class="row">
-        <span class="dot" style="width:10px;height:10px;border-radius:50%;background:${conn.token ? '#1a7f37' : '#c42b1c'}"></span>
-        <div class="grow"><b>${conn.token ? 'Queue key saved' : 'No GitHub key yet'}</b><div class="small muted">${esc(conn.repo)} · workbook "${esc(book)}"</div></div>
-        <button class="link" data-act="open-conn">${conn.token ? 'Settings' : 'Add key'}</button></div>
+      <section class="card"><div class="row"><h2 class="grow">Queue</h2><button class="link" data-act="open-conn">${conn.token ? 'Settings' : 'Add key'}</button></div>
+        <div class="connstate">${connStateHtml()}</div>
+        <p class="small muted">${esc(conn.repo)} · workbook "${esc(book)}"</p>
       </section>
       ${lastSummary && !showSummary ? '<button class="link" data-act="show-summary">Show last shift summary</button>' : ''}`;
   }
@@ -210,7 +229,7 @@
         <input aria-label="${esc(f)} columns" data-bind="fields.${f}.cols" data-kind="cols" value="${esc(r.fields[f].cols.join(', '))}">
         <select aria-label="${esc(f)} read as" data-bind="fields.${f}.read">${['text', 'link', 'colour'].map(x => opt(x, r.fields[f].read)).join('')}</select>`).join('')}
       </div>
-      <div class="row"><input id="newField" class="grow" placeholder="New field name, e.g. eventdate"><input id="newFieldCol" style="width:60px" placeholder="F"><button data-act="add-field">Add</button></div>`;
+      <div class="row"><input id="newField" class="grow" placeholder="New field name, e.g. eventdate"><input id="newFieldCol" style="width:60px" placeholder="F"><button class="add" data-act="add-field">Add</button></div>`;
     const readyBody = `<p class="small muted">A row is looked at only when these are filled.</p>
       <div class="chips">${names.filter(f => r.fields[f].read === 'text').map(f =>
         `<button class="chip" data-act="ready" data-v="${esc(f)}" aria-pressed="${r.ready.filled.includes(f)}">${esc(r.fields[f].label || f)}</button>`).join('')}
@@ -228,7 +247,7 @@
           <span class="grow"></span><button class="icon" data-act="rule-up" data-v="${i}" aria-label="Move rule ${i + 1} up">↑</button><button class="icon" data-act="rule-down" data-v="${i}" aria-label="Move rule ${i + 1} down">↓</button><button class="icon" data-act="rule-del" data-v="${i}" aria-label="Delete rule ${i + 1}">Delete</button></div>
       </div>`;
     const rulesBody = `<p class="small muted">Checked top to bottom. The first match decides. If none match, the row is claimed.</p>
-      ${r.rules.map(ruleHtml).join('')}<button data-act="rule-add">+ Add rule</button>`;
+      ${r.rules.map(ruleHtml).join('')}<button class="add" data-act="rule-add">+ Add rule</button>`;
     const sendable = names.filter(f => !NAME_FIELDS.includes(f) && r.fields[f].read !== 'colour');
     const claimBody = `<p class="small">Writes your name in <b>${esc(r.fields.drafter.cols[0])}</b> (the Drafter field), reads it back, then sends:</p>
       <div class="chips">${sendable.map(f => `<button class="chip" data-act="send" data-v="${esc(f)}" aria-pressed="${r.claim.send.includes(f)}">${esc(r.fields[f].label || f)}</button>`).join('')}</div>
@@ -240,11 +259,15 @@
     const sessionBody = `<label class="row">Check every <input style="width:56px" type="number" min="1" max="30" data-bind="session.everyMinutes" data-kind="num" value="${esc(r.session.everyMinutes)}"> min</label>
       <label class="row"><input type="checkbox" data-bind="session.sound" data-kind="bool"${r.session.sound !== false ? ' checked' : ''}> Sound when something fails</label>
       <label class="field">Worksheet name<input data-bind="sheet" value="${esc(r.sheet)}"></label>
-      ${(r.alerts || []).map(alertHtml).join('')}<button data-act="alert-add">+ Add alert</button>
+      ${(r.alerts || []).map(alertHtml).join('')}<button class="add" data-act="alert-add">+ Add alert</button>
       <p class="small muted">Alerts are posted to the queue; Dock shows them as desktop pop-ups.</p>`;
-    const connBody = `<label class="field">Queue repo<input id="repo" value="${esc(conn.repo)}" autocomplete="off"></label>
-      <label class="field">GitHub key<input id="token" type="password" autocomplete="off" placeholder="${conn.token ? 'Saved. Paste a new one to replace it.' : 'github_pat_…'}"></label>
-      <div class="row"><button class="primary" data-act="conn-save">Save connection</button><button data-act="conn-test">Test</button></div>
+    const locked = conn.token && !editConn;
+    const connBody = `<div class="connstate">${connStateHtml()}</div>
+      <label class="field">Queue repo<input id="repo" value="${esc(conn.repo)}" autocomplete="off"${locked ? ' disabled' : ''}></label>
+      <label class="field">GitHub key<input id="token" type="password" autocomplete="off"${locked ? ' disabled value="••••••••••••••••"' : ` placeholder="${conn.token ? 'Paste the new key' : 'github_pat_…'}"`}></label>
+      <div class="row">${locked
+        ? `<button data-act="conn-test"${connState === 'checking' ? ' disabled' : ''}>${connState === 'checking' ? 'Testing…' : 'Test'}</button><button data-act="conn-edit">Change key</button>`
+        : `<button class="primary" data-act="conn-save">Save connection</button>${conn.token ? '<button data-act="conn-cancel">Cancel</button>' : ''}`}</div>
       <p class="small muted">Saved in this browser only. Workbook id: <b>${esc(book)}</b></p>`;
     const manualCount = r.rules.filter(x => x.on !== false).length;
     return `
@@ -256,7 +279,7 @@
       ${fold('rules', 3, 'Rules', manualCount + ' active · first match wins', rulesBody)}
       ${fold('claim', 4, 'On claim', 'Write in ' + esc(r.fields.drafter.cols[0]) + ', send ' + r.claim.send.length + ' fields', claimBody)}
       ${fold('session', 5, 'Shift and alerts', 'Every ' + esc(r.session.everyMinutes) + ' min · ' + (r.alerts || []).length + ' alert rule(s)', sessionBody)}
-      ${fold('conn', 6, 'Connection', conn.token ? 'Key saved · ' + esc(conn.repo) : 'No key yet', connBody)}
+      ${fold('conn', 6, 'Connection', { none: 'Not connected', checking: 'Connecting…', ok: 'Connected · ' + esc(conn.repo), fail: 'Failed · see details' }[connState], connBody)}
       <div id="savebar" class="savebar"${dirty ? '' : ' hidden'}><span class="grow small">Unsaved changes · used at the next check after saving</span>
         <button class="ghost" data-act="undo">Undo</button><button class="go" data-act="save">Save</button></div>`;
   }
@@ -336,11 +359,13 @@
       case 'conn-save': {
         const repo = R.clean($('repo').value), token = R.clean($('token').value);
         if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast('Repo must look like owner/name.');
+        if (!token && !conn.token) return toast('Paste your GitHub key first.');
         conn = { repo, token: token || conn.token }; queueObj = null; store.set('scout:conn', conn);
-        const t = queue() ? await queue().test() : { ok: false, error: 'No key yet.' };
-        toast(t.ok ? 'Connection saved and working.' : 'Saved, but: ' + t.error); render(); break;
+        editConn = false; render(); await checkConn(); render(); break;
       }
-      case 'conn-test': { const t = queue() ? await queue().test() : { ok: false, error: 'No key yet.' }; toast(t.ok ? 'GitHub queue reachable.' : t.error); break; }
+      case 'conn-edit': editConn = true; render(); setTimeout(() => $('token') && $('token').focus(), 0); break;
+      case 'conn-cancel': editConn = false; render(); break;
+      case 'conn-test': await checkConn(); break;
       case 'test-row': await testRow(); break;
       case 'ready': { const a = draft.ready.filled; const i = a.indexOf(v); if (i >= 0) a.splice(i, 1); else a.push(v); markDirty(); render(); break; }
       case 'needlink': draft.ready.needLink = !draft.ready.needLink; markDirty(); render(); break;
@@ -447,6 +472,7 @@
     wire();
     if (!engine.shift) await suggest();
     render();
+    checkConn();
     if (conn.token) engine.refreshRecipe().then(() => { if (!dirty) draft = null; if (tab !== 'recipe') render(); }).catch(() => {});
   });
 })();
