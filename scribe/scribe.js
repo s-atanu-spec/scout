@@ -64,7 +64,7 @@
         '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
     }
     h += '</section>';
-    h += '<section class="card"><h2>Pasted into this document</h2><div class="list">' + (pastedHere.length ? pastedHere.slice(0, 30).map(([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span></div>').join('') : '<div class="item small muted">Nothing yet.</div>') + '</div></section>';
+    h += '<section class="card"><h2>Pasted into this document</h2><div class="list">' + (pastedHere.length ? pastedHere.slice(0, 30).map(([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint" style="white-space:nowrap">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span></div>').join('') : '<div class="item small muted">Nothing yet.</div>') + '</div></section>';
     const locked = conn.token && !editConn;
     h += '<section class="card"><div class="row"><h2 class="grow">Queue</h2>' + (locked ? '<button class="link" data-act="edit">Change key</button>' : '') + '</div>' +
       '<label class="field">Queue repo<input id="repo" value="' + esc(conn.repo) + '"' + (locked ? ' disabled' : '') + '></label>' +
