@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.6.1';
+  const VERSION = '0.6.2';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -98,7 +98,6 @@
   function setStatus() {
     const s = $('status');
     if (!engine) return;
-    $('sub').textContent = engine.recipe.sheet + ' · ' + engine.recipe.name;
     if (engine.problems.size) { s.className = 'pill bad'; s.textContent = '● Needs attention'; return; }
     if (!engine.shift) { s.className = 'pill'; s.textContent = 'Off shift'; return; }
     if (!running) { s.className = 'pill paused'; s.textContent = 'Shift saved'; return; }
@@ -146,7 +145,7 @@
     if (engine.dock && engine.dock.lastPickup) dockLine = 'Dock picked up ' + time(engine.dock.lastPickup);
     const oldestUnpicked = rows.map(([, st]) => st).filter(st => st.status === 'sent' && st.sentAt &&
       (!engine.dock || !engine.dock.lastPickup || st.sentAt > Date.parse(engine.dock.lastPickup))).map(st => st.sentAt).sort()[0];
-    const dockLate = oldestUnpicked && Date.now() - oldestUnpicked > 10 * 60000;
+    const dockLate = engine.dock && oldestUnpicked && Date.now() - oldestUnpicked > 10 * 60000;   // only once Dock exists
     const problems = [...engine.problems.values()];
     return `
       ${problems.length ? `<section class="card problem"><h2 style="color:#a4262c">Needs attention</h2>
@@ -185,7 +184,7 @@
     const words = r.rules.filter(x => x.on !== false && x.result === 'manual' && x.test !== 'hostIn').map(x =>
       x.test === 'isNot' ? 'not ' + x.values.join('/') : x.values.join(', ')).join(' · ');
     const alerts = (r.alerts || []).filter(a => a.on !== false).map(a => a.values.join(' or ')).join('; ');
-    return `<div>Claims eligible rows after a <b>${esc(r.ready.settleMinutes)} min</b> wait · writes ${esc(r.fields.drafter.cols[0])}</div>
+    return `<div>Claims fully posted rows ${Number(r.ready.settleMinutes) <= 1 ? 'at the <b>next check</b>' : 'after <b>' + esc(r.ready.settleMinutes) + ' min</b>'} · writes ${esc(r.fields.drafter.cols[0])}</div>
       <div>Manual: <b>${esc(words || 'none')}</b></div><div>Alerts: ${esc(alerts || 'none')}</div>`;
   }
 
@@ -231,10 +230,11 @@
       </div>
       <div class="row"><input id="newField" class="grow" placeholder="New field name, e.g. eventdate"><input id="newFieldCol" style="width:60px" placeholder="F"><button class="add" data-act="add-field">Add</button></div>`;
     const readyBody = `<p class="small muted">A row is looked at only when these are filled.</p>
-      <div class="chips">${names.filter(f => r.fields[f].read === 'text').map(f =>
+      <div class="chips">${names.filter(f => r.fields[f].read !== 'colour').map(f =>
         `<button class="chip" data-act="ready" data-v="${esc(f)}" aria-pressed="${r.ready.filled.includes(f)}">${esc(r.fields[f].label || f)}</button>`).join('')}
-        <button class="chip" data-act="needlink" aria-pressed="${!!r.ready.needLink}">At least one link</button></div>
-      <label class="row">Then let it settle for <input style="width:56px" type="number" min="0" max="60" data-bind="ready.settleMinutes" data-kind="num" value="${esc(r.ready.settleMinutes)}"> min</label>`;
+</div>
+      <label class="row">Claim it after <input style="width:56px" type="number" min="0" max="60" data-bind="ready.settleMinutes" data-kind="num" value="${esc(r.ready.settleMinutes)}"> min (1 = next check)</label>
+      <p class="small muted">Rows already posted when the shift starts are claimed at once. Link fields need at least one link.</p>`;
     const ruleHtml = (rule, i) => `<div class="rule${rule.on === false ? ' off' : ''}">
         <div class="rline"><b class="small faint">${i + 1}</b><b class="small">IF</b>
           <select aria-label="Rule ${i + 1} field" data-bind="rules.${i}.field">${names.map(f => opt(f, rule.field, r.fields[f].label || f)).join('')}</select>
@@ -275,7 +275,7 @@
       <section class="card"><div class="row"><label class="row grow">Test on row <input id="testRow" type="number" min="2" style="width:80px" value="${esc(store.get('scout:testRow') || '')}"></label><button data-act="test-row">Test</button></div>
         <div id="testOut" class="small muted">Shows what Scout would do with this recipe. Writes nothing.</div></section>
       ${fold('fields', 1, 'Fields', names.length + ' fields · headline ' + esc(r.fields.headline.cols.join(',')) + ' · links ' + esc(r.fields.links.cols.join(',')), fieldsBody)}
-      ${fold('ready', 2, 'Ready when', esc(r.ready.filled.join(', ')) + (r.ready.needLink ? ' + a link' : '') + ' · settle ' + esc(r.ready.settleMinutes) + ' min', readyBody)}
+      ${fold('ready', 2, 'Fully posted when', r.ready.filled.length + ' fields filled · claim after ' + esc(r.ready.settleMinutes) + ' min', readyBody)}
       ${fold('rules', 3, 'Rules', manualCount + ' active · first match wins', rulesBody)}
       ${fold('claim', 4, 'On claim', 'Write in ' + esc(r.fields.drafter.cols[0]) + ', send ' + r.claim.send.length + ' fields', claimBody)}
       ${fold('session', 5, 'Shift and alerts', 'Every ' + esc(r.session.everyMinutes) + ' min · ' + (r.alerts || []).length + ' alert rule(s)', sessionBody)}

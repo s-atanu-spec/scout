@@ -9,12 +9,12 @@
   'use strict';
   const R = root.ScoutRecipe || (typeof require !== 'undefined' ? require('./recipe.js') : null);
 
-  const FINAL = new Set(['sent', 'others', 'done']);
+  const FINAL = new Set(['sent', 'others', 'done', 'skip']);
 
   function createEngine({ sheet, queue, store, now = () => Date.now(), sound = () => {}, onChange = () => {}, book = 'workbook' }) {
     const key = 'scout:shift:' + book;
     let shift = store.get(key);            // { startRow, me, startedAt, paused, rows: { [n]: state } }
-    let recipe = store.get('scout:recipe') || JSON.parse(JSON.stringify(R.DEFAULT_RECIPE));
+    let recipe = R.migrate(store.get('scout:recipe') || JSON.parse(JSON.stringify(R.DEFAULT_RECIPE))).recipe;
     let recipeSha = store.get('scout:recipeSha') || '';
     const log = [];
     const problems = new Map();           // key -> message (sound plays once per new key)
@@ -42,6 +42,13 @@
         return;
       }
       if (r.sha === recipeSha) return;
+      // A recipe saved by an older Scout is upgraded once and saved back for Dock.
+      const up = R.migrate(r.data);
+      if (up.changed) {
+        const s = await q.save('recipes/' + recipe.slug + '.json', up.recipe, r.sha, 'Scout: recipe upgraded to v' + up.recipe.version);
+        if (s.saved) { r.data = up.recipe; r.sha = s.sha || r.sha; say('Recipe upgraded to v' + up.recipe.version + ' (new "fully posted" rule).'); }
+        else r.data = up.recipe;
+      }
       const errs = R.validate(r.data);
       if (errs.length) return problem('recipe-bad', 'The saved recipe has problems, so the last good copy is used: ' + errs[0]);
       solved('recipe-bad');
@@ -97,6 +104,7 @@
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
           if (st.status === 'sent') continue;                      // ours, done for this shift
+          if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
           st.reason = outcome.reason;
           if (outcome.result === 'notready') { st.status = 'notready'; continue; }

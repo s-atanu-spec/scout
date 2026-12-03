@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Scout 0.6.0 - Excel add-in. Upload this file in Excel on the web:
+  Home > Add-ins > More Add-ins > My Add-ins > Upload My Add-in.
+  ReadWriteDocument is needed because Scout writes your name in the Drafter column.
+  It writes nothing else.
+-->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xsi:type="TaskPaneApp">
+  <Id>2e1c9078-25b5-45f8-ade5-01ee13a61d8f</Id>
+  <Version>0.6.2.0</Version>
+  <ProviderName>Atanu Sarkar</ProviderName>
+  <DefaultLocale>en-US</DefaultLocale>
+  <DisplayName DefaultValue="Scout" />
+  <Description DefaultValue="Watches a sheet during your shift, claims eligible rows and hands them to Dock." />
+  <IconUrl DefaultValue="https://s-atanu-spec.github.io/scout/icon-32.png" />
+  <HighResolutionIconUrl DefaultValue="https://s-atanu-spec.github.io/scout/icon-64.png" />
+  <SupportUrl DefaultValue="https://s-atanu-spec.github.io/scout/" />
+  <AppDomains>
+    <AppDomain>https://s-atanu-spec.github.io</AppDomain>
+  </AppDomains>
+  <Hosts>
+    <Host Name="Workbook" />
+  </Hosts>
+  <Requirements>
+    <Sets DefaultMinVersion="1.7">
+      <Set Name="ExcelApi" />
+    </Sets>
+  </Requirements>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://s-atanu-spec.github.io/scout/index.html" />
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+</OfficeApp>

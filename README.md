@@ -1,4 +1,4 @@
-# Scout 0.6.1
+# Scout 0.6.2
 
 An Excel add-in that watches a sheet during your shift. It claims eligible rows by writing your name in one column, then hands them to Dock through a private GitHub queue.
 

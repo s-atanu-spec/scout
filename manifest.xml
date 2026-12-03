@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Scout 0.6.0 - Excel add-in. Upload this file in Excel on the web:
+  Scout 0.6.2 - Excel add-in with a Scout button on the Home tab. Upload in Excel on the web:
   Home > Add-ins > More Add-ins > My Add-ins > Upload My Add-in.
   ReadWriteDocument is needed because Scout writes your name in the Drafter column.
   It writes nothing else.
 -->
 <OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>2e1c9078-25b5-45f8-ade5-01ee13a61d8f</Id>
-  <Version>0.6.1.0</Version>
+  <Version>0.6.2.0</Version>
   <ProviderName>Atanu Sarkar</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Scout" />
@@ -32,4 +34,67 @@
     <SourceLocation DefaultValue="https://s-atanu-spec.github.io/scout/index.html" />
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Workbook">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="GetStarted.Title" />
+            <Description resid="GetStarted.Description" />
+            <LearnMoreUrl resid="GetStarted.LearnMoreUrl" />
+          </GetStarted>
+          <FunctionFile resid="Commands.Url" />
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="Scout.Group">
+                <Label resid="Group.Label" />
+                <Icon>
+                  <bt:Image size="16" resid="Icon.16x16" />
+                  <bt:Image size="32" resid="Icon.32x32" />
+                  <bt:Image size="80" resid="Icon.80x80" />
+                </Icon>
+                <Control xsi:type="Button" id="Scout.Open">
+                  <Label resid="Button.Label" />
+                  <Supertip>
+                    <Title resid="Button.Label" />
+                    <Description resid="Button.Tooltip" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icon.16x16" />
+                    <bt:Image size="32" resid="Icon.32x32" />
+                    <bt:Image size="80" resid="Icon.80x80" />
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>ScoutPane</TaskpaneId>
+                    <SourceLocation resid="Taskpane.Url" />
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icon.16x16" DefaultValue="https://s-atanu-spec.github.io/scout/icon-16.png" />
+        <bt:Image id="Icon.32x32" DefaultValue="https://s-atanu-spec.github.io/scout/icon-32.png" />
+        <bt:Image id="Icon.80x80" DefaultValue="https://s-atanu-spec.github.io/scout/icon-80.png" />
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://s-atanu-spec.github.io/scout/" />
+        <bt:Url id="Commands.Url" DefaultValue="https://s-atanu-spec.github.io/scout/commands.html" />
+        <bt:Url id="Taskpane.Url" DefaultValue="https://s-atanu-spec.github.io/scout/index.html" />
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="GetStarted.Title" DefaultValue="Scout is ready" />
+        <bt:String id="Group.Label" DefaultValue="Scout" />
+        <bt:String id="Button.Label" DefaultValue="Scout" />
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="GetStarted.Description" DefaultValue="Open Scout from the Home tab to start your shift." />
+        <bt:String id="Button.Tooltip" DefaultValue="Open the Scout pane to start, pause or end your shift." />
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
 </OfficeApp>

@@ -12,7 +12,7 @@
 
   /** The starting recipe for the event shift. Saved to the queue repo on first use. */
   const DEFAULT_RECIPE = {
-    schema: 1,
+    schema: 2,
     name: 'Event shift',
     slug: 'event-shift',
     version: 1,
@@ -20,17 +20,20 @@
     fields: {
       analyst:  { label: 'Analyst',  cols: ['A'], read: 'text' },
       source:   { label: 'Source',   cols: ['B'], read: 'text' },
+      date:     { label: 'Date',     cols: ['C'], read: 'text' },
       country:  { label: 'Country',  cols: ['D'], read: 'text' },
       region:   { label: 'Region',   cols: ['E'], read: 'text' },
       type:     { label: 'Type',     cols: ['G'], read: 'text' },
       headline: { label: 'Headline', cols: ['H'], read: 'text' },
       links:    { label: 'Links',    cols: ['I', 'J', 'K', 'Q', 'R', 'S', 'T'], read: 'link' },
+      mainLinks: { label: 'Links I–K', cols: ['I', 'J', 'K'], read: 'link' },
       label:    { label: 'Label',    cols: ['L'], read: 'text' },
       drafter:  { label: 'Drafter',  cols: ['M'], read: 'text' },
       done:     { label: 'Done',     cols: ['N'], read: 'text' },
-      colour:   { label: 'Row colour', cols: ['A', 'H'], read: 'colour' },
+      colour:   { label: 'Row colour', cols: ['A', 'C', 'H'], read: 'colour' },
     },
-    ready: { filled: ['analyst', 'source', 'type', 'headline'], needLink: true, settleMinutes: 4 },
+    // Fully posted = A-D, G, H, L filled and a link in I-K. Claimed at the next check.
+    ready: { filled: ['analyst', 'source', 'date', 'country', 'type', 'headline', 'label', 'mainLinks'], needLink: false, settleMinutes: 1 },
     rules: [
       { on: true, field: 'drafter', test: 'otherName', values: [], result: 'others', note: 'Someone else has it' },
       { on: true, field: 'done', test: 'is', values: ['Yes'], result: 'done', note: 'Completed' },
@@ -116,7 +119,7 @@
 
   function isReady(v, recipe) {
     const r = recipe.ready;
-    for (const f of r.filled) if (!clean(v[f])) return false;
+    for (const f of r.filled) { const x = v[f]; if (Array.isArray(x) ? !x.length : !clean(x)) return false; }
     if (r.needLink && !(v.links && v.links.length)) return false;
     return true;
   }
@@ -132,7 +135,8 @@
       case 'isEmpty': return Array.isArray(val) ? val.length === 0 : !clean(val);
       case 'notEmpty': return Array.isArray(val) ? val.length > 0 : !!clean(val);
       case 'hostIn': return (Array.isArray(val) ? val : urlsIn(val)).some(u => hostIn(u, rule.values || []));
-      case 'colourIs': return (Array.isArray(val) ? val : [val]).some(k => vals.includes(k));
+      // A row counts as red/yellow only when EVERY colour column is (so a red Priority cell alone is not a red row).
+      case 'colourIs': { const list = Array.isArray(val) ? val : [val]; return vals.some(c => list.length > 0 && list.every(k => k === c)); }
       case 'otherName': return !!clean(val) && lower(val) !== lower(me);
       default: return false;
     }
@@ -170,6 +174,21 @@
       (a.values || []).map(lower).includes(lower(v[a.field])));
   }
 
+  /** Bring a recipe saved by an older Scout up to date. Returns { recipe, changed }. */
+  function migrate(r) {
+    if (!r || (Number(r.schema) || 1) >= 2) return { recipe: r, changed: false };
+    const x = JSON.parse(JSON.stringify(r));
+    if (!x.fields.date) x.fields.date = { label: 'Date', cols: ['C'], read: 'text' };
+    if (!x.fields.mainLinks) x.fields.mainLinks = { label: 'Links I–K', cols: ['I', 'J', 'K'], read: 'link' };
+    if (x.fields.colour && x.fields.colour.cols.join() === 'A,H') x.fields.colour.cols = ['A', 'C', 'H'];
+    for (const f of ['analyst', 'source', 'date', 'country', 'type', 'headline', 'label', 'mainLinks'])
+      if (x.fields[f] && !x.ready.filled.includes(f)) x.ready.filled.push(f);
+    x.ready.needLink = false;
+    if (Number(x.ready.settleMinutes) === 4) x.ready.settleMinutes = 1;
+    x.schema = 2; x.version = (Number(x.version) || 0) + 1;
+    return { recipe: x, changed: true };
+  }
+
   /** Check a recipe before saving or using it. Returns a list of problems (empty = fine). */
   function validate(r) {
     const errs = [];
@@ -201,7 +220,7 @@
   }
 
   const api = { DEFAULT_RECIPE, TESTS, RESULTS, NO_VALUES, AFP_HOSTS, clean, colIndex, colLetter, colourKind, urlsIn,
-    hostIn, width, view, isReady, test, evaluate, describe, packet, wantsAlert, validate };
+    hostIn, width, view, isReady, test, evaluate, describe, packet, wantsAlert, validate, migrate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ScoutRecipe = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
