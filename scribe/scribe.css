@@ -1,0 +1,11 @@
+/* Scribe - same light pane as Scout, with a blue accent. */
+:root { --teal: #2457c5; --teal-bg: #eef3fc; }
+button { border-color: #c7d6f5; background: #f3f7fe; color: #1d4aa8; }
+button:hover { background: #e6eefc; }
+button.primary { background: #2457c5; border-color: #2457c5; color: #fff; }
+button.primary:hover { background: #1d4aa8; }
+button.link { color: #2457c5; }
+.stat2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center; }
+.stat2 > div { border-radius: 8px; padding: 8px; }
+.stat2 b { display: block; font-size: 24px; line-height: 1.1; }
+.docname { font-size: 15px; font-weight: 700; word-break: break-word; }

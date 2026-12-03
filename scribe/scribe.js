@@ -1,0 +1,117 @@
+/* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
+(function () {
+  'use strict';
+  const VERSION = '0.1.0';
+  const Q = window.ScoutQueue, C = window.ScribeCore;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let ls = null; try { localStorage.setItem('scribe:t', '1'); localStorage.removeItem('scribe:t'); ls = localStorage; } catch { ls = null; }
+  const mem = {};
+  const store = { get: k => { try { const v = ls ? ls.getItem(k) : mem[k]; return v ? JSON.parse(v) : null; } catch { return null; } }, set: (k, v) => { const t = JSON.stringify(v); if (ls) ls.setItem(k, t); else mem[k] = t; } };
+  let conn = store.get('scribe:conn') || store.get('scout:conn') || { repo: 's-atanu-spec/scout-queue', token: '' };
+  let queueObj = null, editConn = !conn.token, shifts = [], scribe = null, timer = null;
+  const queue = () => (conn.token ? (queueObj = queueObj || Q.createQueue(conn)) : null);
+  function toast(t) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 3000); }
+
+  // ---- Word document adapter -------------------------------------------
+  const settings = () => Office.context.document.settings;
+  const docAdapter = {
+    name() { const u = Office.context.document.url || ''; return decodeURIComponent(u.split('/').pop().split('?')[0] || 'this document'); },
+    async pastedNames() { return Object.keys(settings().get('scribe:pasted') || {}); },
+    async pastedInfo() { return settings().get('scribe:pasted') || {}; },
+    async remember(name, info) {
+      const all = settings().get('scribe:pasted') || {}; all[name] = info; settings().set('scribe:pasted', all);
+      await new Promise(res => settings().saveAsync(() => res()));
+    },
+    async append(text) {
+      await Word.run(async ctx => {
+        const body = ctx.document.body;
+        const last = body.paragraphs.getLastOrNullObject();
+        last.load('text');
+        await ctx.sync();
+        if (!last.isNullObject && last.text.trim()) body.insertParagraph('', 'End');
+        for (const line of text.split('\n')) {
+          const p = body.insertParagraph(line, 'End');
+          try { p.styleBuiltIn = Word.BuiltInStyleName.normal; } catch { /* older Word */ }
+          const url = line.trim();
+          if (/^https?:\/\/\S+$/.test(url)) { try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
+        }
+        await ctx.sync();
+      });
+    },
+  };
+
+  // ---- view ------------------------------------------------------------
+  function render() {
+    const s = scribe;
+    const st = $('status');
+    if (s && s.problem) { st.className = 'pill bad'; st.textContent = '● Problem'; }
+    else if (s && s.running) { st.className = 'pill on'; st.textContent = '● Pasting'; }
+    else { st.className = 'pill'; st.textContent = 'Stopped'; }
+    const info = s ? (settings().get('scribe:pasted') || {}) : {};
+    const pastedHere = Object.entries(info).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+    let h = '';
+    if (s && s.problem) h += '<section class="card problem"><b>' + esc(s.problem) + '</b></section>';
+    h += '<section class="card"><div class="small muted">This document</div><div class="docname">' + esc(docAdapter.name()) + '</div>' +
+      '<div class="stat2"><div style="background:#eef7f0"><b style="color:#1a7f37">' + pastedHere.length + '</b><span class="small muted">Pasted here</span></div><div style="background:#eef3fc"><b style="color:#2457c5">' + (s ? s.waiting : 0) + '</b><span class="small muted">Approved, coming</span></div></div>';
+    if (!conn.token) h += '<p class="small">Add the GitHub key below first.</p>';
+    else if (s && s.running) {
+      h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
+        '<div class="row"><button class="danger grow" data-act="stop">Stop for this shift</button><button data-act="now">Check now</button></div>';
+    } else {
+      h += '<label class="field">Shift (from Dock)<select id="shiftSel">' + (shifts.length ? shifts.map(x => '<option value="' + esc(x) + '">' + esc(C.shiftLabel(x)) + (x === shifts[0] ? ' · newest' : '') + '</option>').join('') : '<option value="">No approved drafts yet</option>') + '</select></label>' +
+        '<div class="row"><button class="primary big grow" data-act="start"' + (shifts.length ? '' : ' disabled') + '>Start pasting into this document</button><button data-act="refresh" title="Look for shifts again">↻</button></div>' +
+        '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
+    }
+    h += '</section>';
+    h += '<section class="card"><h2>Pasted into this document</h2><div class="list">' + (pastedHere.length ? pastedHere.slice(0, 30).map(([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span></div>').join('') : '<div class="item small muted">Nothing yet.</div>') + '</div></section>';
+    const locked = conn.token && !editConn;
+    h += '<section class="card"><div class="row"><h2 class="grow">Queue</h2>' + (locked ? '<button class="link" data-act="edit">Change key</button>' : '') + '</div>' +
+      '<label class="field">Queue repo<input id="repo" value="' + esc(conn.repo) + '"' + (locked ? ' disabled' : '') + '></label>' +
+      '<label class="field">GitHub key<input id="token" type="password" autocomplete="off"' + (locked ? ' disabled value="••••••••••••••••"' : ' placeholder="github_pat_… (Contents: read and write)"') + '></label>' +
+      (locked ? '' : '<div class="row"><button class="primary" data-act="save">Save</button></div>') + '</section>';
+    if (s && s.log.length) h += '<section class="card"><h2>Log</h2><div class="small" style="max-height:180px;overflow:auto">' + s.log.slice(0, 40).map(l => '<div' + (l.kind === 'problem' ? ' style="color:#c42b1c"' : '') + '><span class="faint">' + new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span> ' + esc(l.text) + '</div>').join('') + '</div></section>';
+    $('view').innerHTML = h;
+  }
+
+  async function loadShifts() {
+    if (!scribe || !queue()) return;
+    const r = await scribe.shifts();
+    if (r.error) toast(r.error); else shifts = r.list;
+    render();
+  }
+
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'start') {
+      const id = $('shiftSel').value; if (!id) return;
+      store.set('scribe:shift:' + docAdapter.name(), id);
+      clearInterval(timer); timer = setInterval(() => scribe.check(), 20000);
+      await scribe.start(id); toast('Pasting into this document');
+    } else if (act === 'stop') { scribe.stop(); clearInterval(timer); }
+    else if (act === 'now') scribe.check();
+    else if (act === 'refresh') loadShifts();
+    else if (act === 'edit') { editConn = true; render(); }
+    else if (act === 'save') {
+      const repo = $('repo').value.trim(), token = $('token').value.trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast('Repo must look like owner/name');
+      if (!token && !conn.token) return toast('Paste the GitHub key');
+      conn = { repo, token: token || conn.token }; queueObj = null; store.set('scribe:conn', conn); editConn = false;
+      const t = await queue().test(); toast(t.ok ? 'Connected' : (t.error || 'Could not connect'));
+      loadShifts();
+    }
+  });
+
+  Office.onReady(info => {
+    $('ver').textContent = VERSION;
+    if (info.host !== Office.HostType.Word) { $('view').innerHTML = '<section class="card problem">Scribe runs in Word. Open it from a Word document.</section>'; return; }
+    scribe = C.createScribe({ doc: docAdapter, queue, onChange: render });
+    render();
+    loadShifts().then(() => {
+      // Reopened in the same document during a shift: carry on where it stopped.
+      const saved = store.get('scribe:shift:' + docAdapter.name());
+      if (saved && shifts[0] === saved) { timer = setInterval(() => scribe.check(), 20000); scribe.start(saved); }
+    });
+  });
+})();

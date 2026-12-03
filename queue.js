@@ -74,6 +74,13 @@
         if (r.status === 200 || r.status === 201) return { saved: true, sha: r.body.content && r.body.content.sha };
         return { error: r.status === 409 || r.status === 422 ? 'The recipe changed elsewhere. Reload it, then save again.' : r.error, status: r.status };
       },
+      /** List a folder: { items:[{name,path,type}] } (empty when missing) or { error }. */
+      async list(path) {
+        const r = await call(path);
+        if (r.status === 404) return { items: [] };
+        if (r.error) return { error: r.error };
+        return { items: Array.isArray(r.body) ? r.body.map(x => ({ name: x.name, path: x.path, type: x.type })) : [] };
+      },
       /** Check the key and repo. */
       async test() {
         const r = await call('');

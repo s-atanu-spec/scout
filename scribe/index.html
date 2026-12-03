@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scribe</title>
+  <!-- Microsoft's official Office library. Scribe's only other network calls go to api.github.com. -->
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="../style.css?v=0.6.3">
+  <link rel="stylesheet" href="scribe.css?v=0.1.0">
+</head>
+<body>
+  <header>
+    <div class="top">
+      <svg class="logo" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true"><rect x="1.5" y="1.5" width="61" height="61" rx="15" fill="#fff" stroke="#cfd6df" stroke-width="2.5"/><rect x="15" y="15" width="34" height="34" rx="4" fill="none" stroke="#9aa5b4" stroke-width="4"/><path d="M22 26h20M22 33h20M22 40h12" stroke="#2457c5" stroke-width="4.5" stroke-linecap="round"/></svg>
+      <b class="brand grow">Scribe</b>
+      <span id="status" class="pill">Starting…</span>
+    </div>
+  </header>
+  <main id="view" aria-live="polite"></main>
+  <footer>Scribe <span id="ver"></span> · Atanu Sarkar, made with Claude</footer>
+  <div id="toast" role="status" hidden></div>
+  <script src="../queue.js?v=0.6.3"></script>
+  <script src="scribe-core.js?v=0.1.0"></script>
+  <script src="scribe.js?v=0.1.0"></script>
+</body>
+</html>

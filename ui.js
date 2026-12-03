@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.6.2';
+  const VERSION = '0.6.3';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -121,7 +121,7 @@
       const left = Math.max(0, (st.firstSeen || 0) + (Number(engine.recipe.ready.settleMinutes) || 0) * 60000 - Date.now());
       title += ' · ' + Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0');
     } else if (st.status === 'sent') title += showLabel(st.label);
-    else if (st.status === 'manual') { title += ' · ' + esc(st.reason) + showLabel(st.label); if (st.alerted) sub = 'Alert posted · ' + sub; }
+    else if (st.status === 'manual') { title += ' · ' + esc(st.reason) + showLabel(st.label); if (st.noticed) sub = 'Dock told · ' + sub; }
     else if (st.status === 'done' && st.mine) title = 'Done · yours';
     else if (['skip', 'open', 'held', 'paused'].includes(st.status)) title += ' · ' + esc(st.reason);
     return `<div class="item${st.status === 'manual' ? ' manual' : ''}"><span class="dot" style="background:${colour}"></span><span class="num">${n}</span>
@@ -260,7 +260,7 @@
       <label class="row"><input type="checkbox" data-bind="session.sound" data-kind="bool"${r.session.sound !== false ? ' checked' : ''}> Sound when something fails</label>
       <label class="field">Worksheet name<input data-bind="sheet" value="${esc(r.sheet)}"></label>
       ${(r.alerts || []).map(alertHtml).join('')}<button class="add" data-act="alert-add">+ Add alert</button>
-      <p class="small muted">Alerts are posted to the queue; Dock shows them as desktop pop-ups.</p>`;
+      <p class="small muted">Every manual or update row is sent to Dock as a notice. Rows matching these rules also pop up on the desktop.</p>`;
     const locked = conn.token && !editConn;
     const connBody = `<div class="connstate">${connStateHtml()}</div>
       <label class="field">Queue repo<input id="repo" value="${esc(conn.repo)}" autocomplete="off"${locked ? ' disabled' : ''}></label>

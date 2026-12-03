@@ -1,7 +1,8 @@
 /*
  * Scout 0.6 - the only file that talks to Excel.
- * Reads display text, hyperlinks and fill colours. Writes one cell (the
- * drafter column) and only after re-checking the row, then reads it back.
+ * Reads display text, hyperlinks and fill colours. Writes two cells only:
+ * the drafter column when claiming, and "Yes" in the done column after
+ * Scribe pasted the draft. Each write re-checks the row and reads it back.
  */
 (function (root) {
   'use strict';
@@ -92,6 +93,29 @@
       });
     }
 
+    /**
+     * After Scribe pasted a row into the shift doc: write "Yes" in the done
+     * column, only if the drafter cell holds this name and the done cell is empty.
+     */
+    async function markDone(sheetName, row, doneCol, drafterCol, name) {
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName);
+        const done = ws.getRange(doneCol + row), who = ws.getRange(drafterCol + row);
+        done.load('values,formulas'); who.load('values');
+        await ctx.sync();
+        const drafter = R.clean(who.values[0][0]);
+        if (drafter.toLowerCase() !== String(name).toLowerCase()) return { ok: false, reason: 'Row ' + row + ': ' + drafterCol + ' is "' + (drafter || 'empty') + '", not you. ' + doneCol + ' left alone.' };
+        const cur = R.clean(done.values[0][0]);
+        if (cur.toLowerCase() === 'yes') return { ok: true, already: true };
+        if (cur || String(done.formulas[0][0] ?? '').startsWith('=')) return { ok: false, reason: 'Row ' + row + ': ' + doneCol + ' already holds "' + cur + '". Left alone.' };
+        done.values = [['Yes']];
+        await ctx.sync();
+        done.load('values');
+        await ctx.sync();
+        return R.clean(done.values[0][0]).toLowerCase() === 'yes' ? { ok: true } : { ok: false, reason: 'Row ' + row + ': "Yes" did not stick.' };
+      });
+    }
+
     async function sheetNames() {
       return run(async ctx => {
         const s = ctx.workbook.worksheets; s.load('items/name');
@@ -100,7 +124,7 @@
       });
     }
 
-    return { lastRow, readText, readDetails, claim, sheetNames };
+    return { lastRow, readText, readDetails, claim, markDone, sheetNames };
   }
 
   const api = { createSheet };

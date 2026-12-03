@@ -64,15 +64,70 @@
       const r = await q.create('events/' + book + '/' + n + '.json', data, 'Scout: row ' + n);
       if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
       solved('send'); solved('nokey');
-      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : 'Sent to Dock';
+      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : 'Sent to Dock'; st.sentLinks = (v.links || []).slice();
       say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
-    async function alert(n, st, v) {
-      const q = queue(); if (!q || st.alerted) return;
-      const r = await q.create('alerts/' + book + '/' + n + '.json',
-        { v: 1, row: n, label: v.label, headline: v.headline, reason: st.reason, at: new Date(now()).toISOString() }, 'Scout: alert row ' + n);
-      if (!r.error) { st.alerted = true; say('Alert posted for row ' + n + ' (' + v.label + ').', 'alert'); }
+    /** Tell Dock about a row you draft yourself: an update, or a row with AFP/DPA. */
+    async function notice(n, st, v) {
+      const q = queue(); if (!q || st.noticed) return;
+      const update = !/^\s*new\s*$/i.test(String(v.type || ''));
+      const r = await q.create('notices/' + book + '/' + n + '-' + (update ? 'update' : 'manual') + '.json',
+        { v: 1, row: n, label: v.label, kind: update ? 'update' : 'manual', reason: update ? 'Update' : st.reason, loud: R.wantsAlert({ result: 'manual' }, v, recipe), at: new Date(now()).toISOString() }, 'Scout: notice row ' + n);
+      if (!r.error) { st.noticed = true; say('Row ' + n + ': told Dock (' + (update ? 'update' : 'manual: ' + st.reason) + ').', 'alert'); }
+    }
+
+    /** A link added to a row already sent: tell Dock, once per link. */
+    async function watchLinks(n, st, v) {
+      const links = (v.links || []).filter(Boolean);
+      if (!st.sentLinks) { st.sentLinks = links.slice(); return; }
+      const fresh = links.filter(l => !st.sentLinks.includes(l));
+      if (!fresh.length) return;
+      const q = queue(); if (!q) return;
+      for (const link of fresh) {
+        const h = Array.from(link).reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36);
+        const r = await q.create('notices/' + book + '/' + n + '-link-' + h + '.json', { v: 1, row: n, label: v.label, kind: 'newlink', link, at: new Date(now()).toISOString() }, 'Scout: new link on row ' + n);
+        if (!r.error) { st.sentLinks.push(link); say('Row ' + n + ': new link sent to Dock.', 'alert'); }
+      }
+    }
+
+    /** Scribe pasted a draft into the shift doc: write "Yes" in the done column. */
+    async function markPasted(fields) {
+      const q = queue(); if (!q || !fields.done || !sheet.markDone) return;
+      const top = await q.list('pasted'); if (top.error) return;
+      shift.pasted = shift.pasted || {};
+      const dirs = top.items.filter(x => x.type === 'dir').map(x => x.name).sort().slice(-2);
+      for (const d of dirs) {
+        const files = await q.list('pasted/' + d); if (files.error) continue;
+        for (const f of files.items) {
+          const key = d + '/' + f.name;
+          if (shift.pasted[key]) continue;
+          const r = await q.read('pasted/' + key); if (r.error || !r.found) continue;
+          const p = r.data || {};
+          const row = Number(p.row);
+          if (!row || (p.book && p.book !== book) || row < shift.startRow) { shift.pasted[key] = 'not this sheet'; continue; }
+          const m = await sheet.markDone(recipe.sheet, row, fields.done.cols[0], fields.drafter.cols[0], shift.me);
+          shift.pasted[key] = m.ok ? 'yes' : m.reason;
+          if (m.ok && !m.already) say('Row ' + row + ': pasted into the doc, "Yes" written in ' + fields.done.cols[0] + '.', 'sent');
+          else if (!m.ok) say(m.reason, 'info');
+          const st = shift.rows[row]; if (st && m.ok) st.finished = true;
+        }
+      }
+    }
+
+    /** Counts for Dock's top strip. Numbers only, no names. */
+    let statusSha = '', statusLast = '';
+    async function writeStatus() {
+      const q = queue(); if (!q || !q.save) return;
+      const c = counts();
+      const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
+        scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) };
+      const text = JSON.stringify(data);
+      if (text === statusLast) return;
+      if (!statusSha) { const r = await q.read('status/scout.json'); if (r.found) statusSha = r.sha; }
+      const r = await q.save('status/scout.json', { ...data, at: new Date(now()).toISOString() }, statusSha, 'Scout: counts');
+      if (r.saved) { statusSha = r.sha || ''; statusLast = text; }
+      else { statusSha = ''; }
     }
 
     /** One full check. Safe to call any time; overlapping calls are skipped. */
@@ -88,12 +143,15 @@
         const start = shift.startRow;
         const texts = last >= start ? await sheet.readText(recipe.sheet, start, last, width) : [];
         const rows = texts.map((cells, i) => ({ row: start + i, cells }));
-        // Links and colours are read only for rows that still need a decision.
+        // Links and colours are read for rows that still need a decision, and links
+        // also for rows already sent (to spot a link added later).
         const open = rows.filter(r => !FINAL.has((shift.rows[r.row] || {}).status));
         const detailed = new Set(open.map(r => r.row));
         const linkCols = fields.links.cols.map(R.colIndex);
         const colourCols = Object.values(fields).filter(f => f.read === 'colour').flatMap(f => f.cols.map(R.colIndex));
         await sheet.readDetails(recipe.sheet, open, linkCols, colourCols);
+        const sentRows = rows.filter(r => (shift.rows[r.row] || {}).status === 'sent');
+        await sheet.readDetails(recipe.sheet, sentRows, linkCols, []);
 
         posted = 0;
         const t = now();
@@ -103,7 +161,7 @@
           const st = shift.rows[r.row] = shift.rows[r.row] || {};
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
-          if (st.status === 'sent') continue;                      // ours, done for this shift
+          if (st.status === 'sent') { await watchLinks(r.row, st, v); continue; } // ours: only watch for new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
           st.reason = outcome.reason;
@@ -127,9 +185,11 @@
             continue;
           }
           st.status = outcome.result;                              // manual | skip | wait | others | done
-          if (outcome.result === 'manual' && R.wantsAlert(outcome, v, recipe)) await alert(r.row, st, v);
+          if (outcome.result === 'manual') await notice(r.row, st, v);
         }
         shift.checked = true;
+        await markPasted(fields);
+        await writeStatus();
         // Check again the moment the next waiting row finishes settling (not a minute later).
         clearTimeout(settleTimer);
         const lefts = Object.values(shift.rows).filter(x => x.status === 'settling')
