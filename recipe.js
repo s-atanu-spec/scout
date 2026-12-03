@@ -1,0 +1,207 @@
+/*
+ * Scout 0.6 - recipe engine (pure logic, no Excel or network calls).
+ * A recipe is plain JSON that says which columns hold what, when a row is ready,
+ * and which rules decide Claim / Manual / Skip / Wait. Editing the recipe never
+ * needs a rebuild: Scout reloads it at every check.
+ * Shared by the task pane and the Node tests.
+ */
+(function (root) {
+  'use strict';
+
+  const AFP_HOSTS = ['afp.com', 'afpforum.com', 'afpforum.fr', 'afp.fr', 'afp.net'];
+
+  /** The starting recipe for the event shift. Saved to the queue repo on first use. */
+  const DEFAULT_RECIPE = {
+    schema: 1,
+    name: 'Event shift',
+    slug: 'event-shift',
+    version: 1,
+    sheet: 'EVENTS',
+    fields: {
+      analyst:  { label: 'Analyst',  cols: ['A'], read: 'text' },
+      source:   { label: 'Source',   cols: ['B'], read: 'text' },
+      country:  { label: 'Country',  cols: ['D'], read: 'text' },
+      region:   { label: 'Region',   cols: ['E'], read: 'text' },
+      type:     { label: 'Type',     cols: ['G'], read: 'text' },
+      headline: { label: 'Headline', cols: ['H'], read: 'text' },
+      links:    { label: 'Links',    cols: ['I', 'J', 'K', 'Q', 'R', 'S', 'T'], read: 'link' },
+      label:    { label: 'Label',    cols: ['L'], read: 'text' },
+      drafter:  { label: 'Drafter',  cols: ['M'], read: 'text' },
+      done:     { label: 'Done',     cols: ['N'], read: 'text' },
+      colour:   { label: 'Row colour', cols: ['A', 'H'], read: 'colour' },
+    },
+    ready: { filled: ['analyst', 'source', 'type', 'headline'], needLink: true, settleMinutes: 4 },
+    rules: [
+      { on: true, field: 'drafter', test: 'otherName', values: [], result: 'others', note: 'Someone else has it' },
+      { on: true, field: 'done', test: 'is', values: ['Yes'], result: 'done', note: 'Completed' },
+      { on: true, field: 'colour', test: 'colourIs', values: ['red'], result: 'skip', note: 'Red: not covered' },
+      { on: true, field: 'type', test: 'isNot', values: ['New'], result: 'manual', note: 'Update' },
+      { on: true, field: 'source', test: 'anyWord', values: ['AFP', 'DPA'], result: 'manual', note: 'Agency source' },
+      { on: true, field: 'links', test: 'hostIn', values: AFP_HOSTS.slice(), result: 'manual', note: 'AFP link' },
+      { on: true, field: 'colour', test: 'colourIs', values: ['yellow'], result: 'wait', note: 'Yellow: needs sources' },
+    ],
+    claim: { writeField: 'drafter', send: ['label', 'country', 'region', 'headline', 'links'] },
+    session: { everyMinutes: 1, sound: true },
+    alerts: [
+      { on: true, result: 'manual', field: 'label', values: ['PRIORITY', 'HIGH PRIORITY'] },
+    ],
+  };
+
+  const TESTS = {
+    is: 'is', isNot: 'is not', anyWord: 'has word', contains: 'contains',
+    isEmpty: 'is empty', notEmpty: 'is filled', hostIn: 'goes to site',
+    colourIs: 'colour is', otherName: 'is someone else',
+  };
+  const RESULTS = { claim: 'Claim', manual: 'Manual', skip: 'Skip', wait: 'Wait', others: 'Others', done: 'Done' };
+  const NO_VALUES = ['isEmpty', 'notEmpty', 'otherName'];
+
+  const clean = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+  const lower = v => clean(v).toLowerCase();
+  const colIndex = letter => {
+    let n = 0;
+    for (const ch of String(letter).toUpperCase().trim()) {
+      if (ch < 'A' || ch > 'Z') return -1;
+      n = n * 26 + (ch.charCodeAt(0) - 64);
+    }
+    return n - 1;
+  };
+  const colLetter = i => { let s = ''; i += 1; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+  /** Name a fill colour: red, yellow, none or other. Excel gives '' or '#FFFFFF' for no fill. */
+  function colourKind(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? '').trim());
+    if (!m) return hex ? 'other' : 'none';
+    const n = parseInt(m[1], 16);
+    const r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    if (r > 240 && g > 240 && b > 240) return 'none';
+    if (r >= 180 && g <= 90 && b <= 90) return 'red';
+    if (r >= 200 && g >= 190 && b <= 120) return 'yellow';
+    return 'other';
+  }
+
+  const urlsIn = text => String(text ?? '').match(/https?:\/\/[^\s"'<>]+/gi) || [];
+  function hostOf(url) { try { return new URL(url).hostname.toLowerCase(); } catch { return ''; } }
+  function hostIn(url, sites) {
+    const host = hostOf(url);
+    return !!host && sites.some(s => { const d = lower(s).replace(/^www\./, ''); return d && (host === d || host.endsWith('.' + d)); });
+  }
+
+  /** The highest column any field uses: Scout reads A through this column. */
+  function width(recipe) {
+    let max = 0;
+    for (const f of Object.values(recipe.fields)) for (const c of f.cols) max = Math.max(max, colIndex(c));
+    return max + 1;
+  }
+
+  /**
+   * Turn raw cells into named values.
+   * cells[i] = { text, link, fill } for column i (A = 0).
+   */
+  function view(cells, recipe) {
+    const out = {};
+    for (const [name, f] of Object.entries(recipe.fields)) {
+      const list = f.cols.map(colIndex).map(i => cells[i] || {});
+      if (f.read === 'link') {
+        const seen = new Set();
+        out[name] = [];
+        for (const c of list) for (const u of (c.link ? [c.link] : urlsIn(c.text))) if (!seen.has(u)) { seen.add(u); out[name].push(u); }
+      } else if (f.read === 'colour') {
+        out[name] = list.map(c => colourKind(c.fill));
+      } else {
+        out[name] = clean(list.map(c => c.text).filter(Boolean).join(' '));
+      }
+    }
+    return out;
+  }
+
+  function isReady(v, recipe) {
+    const r = recipe.ready;
+    for (const f of r.filled) if (!clean(v[f])) return false;
+    if (r.needLink && !(v.links && v.links.length)) return false;
+    return true;
+  }
+
+  function test(rule, v, me) {
+    const val = v[rule.field];
+    const vals = (rule.values || []).map(lower);
+    switch (rule.test) {
+      case 'is': return vals.includes(lower(val));
+      case 'isNot': return !vals.includes(lower(val));
+      case 'contains': return vals.some(x => x && lower(val).includes(x));
+      case 'anyWord': return vals.some(x => x && new RegExp('(^|[^\\p{L}\\p{N}])' + x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\p{L}\\p{N}])', 'iu').test(clean(val)));
+      case 'isEmpty': return Array.isArray(val) ? val.length === 0 : !clean(val);
+      case 'notEmpty': return Array.isArray(val) ? val.length > 0 : !!clean(val);
+      case 'hostIn': return (Array.isArray(val) ? val : urlsIn(val)).some(u => hostIn(u, rule.values || []));
+      case 'colourIs': return (Array.isArray(val) ? val : [val]).some(k => vals.includes(k));
+      case 'otherName': return !!clean(val) && lower(val) !== lower(me);
+      default: return false;
+    }
+  }
+
+  /**
+   * Decide one row. Returns { result, reason, rule }.
+   * result: notready | claim | mine | manual | skip | wait | others | done
+   */
+  function evaluate(v, recipe, me) {
+    if (!isReady(v, recipe)) return { result: 'notready', reason: 'Waiting for details', rule: -1 };
+    for (const [i, rule] of recipe.rules.entries()) {
+      if (rule.on === false) continue;
+      if (test(rule, v, me)) return { result: rule.result, reason: rule.note || describe(rule), rule: i };
+    }
+    if (clean(v.drafter) && lower(v.drafter) === lower(me)) return { result: 'mine', reason: 'Already has your name', rule: -1 };
+    return { result: 'claim', reason: 'Eligible', rule: -1 };
+  }
+
+  function describe(rule) {
+    const f = rule.field, t = TESTS[rule.test] || rule.test;
+    const vals = NO_VALUES.includes(rule.test) ? '' : ' ' + (rule.values || []).join(', ');
+    return f + ' ' + t + vals + ' → ' + (RESULTS[rule.result] || rule.result);
+  }
+
+  /** The event sent to the queue: only the fields the recipe lists. Never names. */
+  function packet(v, row, recipe, extra = {}) {
+    const data = { row };
+    for (const f of recipe.claim.send) data[f] = v[f];
+    return { v: 1, ...data, recipe: recipe.slug + '@' + recipe.version, ...extra };
+  }
+
+  function wantsAlert(outcome, v, recipe) {
+    return (recipe.alerts || []).some(a => a.on !== false && a.result === outcome.result &&
+      (a.values || []).map(lower).includes(lower(v[a.field])));
+  }
+
+  /** Check a recipe before saving or using it. Returns a list of problems (empty = fine). */
+  function validate(r) {
+    const errs = [];
+    if (!r || typeof r !== 'object') return ['Recipe is not readable.'];
+    if (!clean(r.name)) errs.push('Recipe needs a name.');
+    if (!clean(r.sheet)) errs.push('Recipe needs a sheet name.');
+    if (!r.fields || typeof r.fields !== 'object') return errs.concat('Recipe has no fields.');
+    for (const [n, f] of Object.entries(r.fields)) {
+      if (!Array.isArray(f.cols) || !f.cols.length) errs.push(n + ' needs at least one column.');
+      else for (const c of f.cols) if (colIndex(c) < 0 || colIndex(c) > 51) errs.push(n + ': "' + c + '" is not a column (A to AZ).');
+      if (!['text', 'link', 'colour'].includes(f.read)) errs.push(n + ': unknown read type.');
+    }
+    for (const need of ['drafter', 'links', 'headline']) if (!r.fields[need]) errs.push('Field "' + need + '" is required.');
+    if (r.fields.drafter && r.fields.drafter.cols.length !== 1) errs.push('Drafter must be exactly one column (Scout writes there).');
+    for (const f of (r.ready && r.ready.filled) || []) if (!r.fields[f]) errs.push('Ready-when uses unknown field "' + f + '".');
+    const s = Number(r.ready && r.ready.settleMinutes);
+    if (!(s >= 0 && s <= 60)) errs.push('Settle time must be 0 to 60 minutes.');
+    for (const [i, rule] of (r.rules || []).entries()) {
+      if (!r.fields[rule.field]) errs.push('Rule ' + (i + 1) + ': unknown field "' + rule.field + '".');
+      if (!TESTS[rule.test]) errs.push('Rule ' + (i + 1) + ': unknown test.');
+      if (!RESULTS[rule.result] || rule.result === 'claim') errs.push('Rule ' + (i + 1) + ': result must be Manual, Skip, Wait, Others or Done.');
+      if (!NO_VALUES.includes(rule.test) && !(rule.values || []).length) errs.push('Rule ' + (i + 1) + ': add at least one value.');
+    }
+    for (const f of (r.claim && r.claim.send) || []) if (!r.fields[f]) errs.push('Send list uses unknown field "' + f + '".');
+    if (['analyst', 'drafter'].some(f => ((r.claim && r.claim.send) || []).includes(f))) errs.push('People\'s names are never sent.');
+    const every = Number(r.session && r.session.everyMinutes);
+    if (!(every >= 1 && every <= 30)) errs.push('Check interval must be 1 to 30 minutes.');
+    return errs;
+  }
+
+  const api = { DEFAULT_RECIPE, TESTS, RESULTS, NO_VALUES, AFP_HOSTS, clean, colIndex, colLetter, colourKind, urlsIn,
+    hostIn, width, view, isReady, test, evaluate, describe, packet, wantsAlert, validate };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.ScoutRecipe = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

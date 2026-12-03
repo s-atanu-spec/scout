@@ -1,0 +1,204 @@
+/*
+ * Scout 0.6 - the shift engine. Every check:
+ *   1 reload the recipe   2 read rows from the start row   3 decide each row
+ *   4 claim + send eligible rows   5 post alerts   6 read Dock's heartbeat
+ * Everything it needs (sheet, queue, clock, storage, sound) is passed in,
+ * so the same engine runs in Excel and in the tests.
+ */
+(function (root) {
+  'use strict';
+  const R = root.ScoutRecipe || (typeof require !== 'undefined' ? require('./recipe.js') : null);
+
+  const FINAL = new Set(['sent', 'others', 'done']);
+
+  function createEngine({ sheet, queue, store, now = () => Date.now(), sound = () => {}, onChange = () => {}, book = 'workbook' }) {
+    const key = 'scout:shift:' + book;
+    let shift = store.get(key);            // { startRow, me, startedAt, paused, rows: { [n]: state } }
+    let recipe = store.get('scout:recipe') || JSON.parse(JSON.stringify(R.DEFAULT_RECIPE));
+    let recipeSha = store.get('scout:recipeSha') || '';
+    const log = [];
+    const problems = new Map();           // key -> message (sound plays once per new key)
+    let busy = false, lastCheck = 0, lastError = '', dock = null, timer = null, posted = 0, last = 0;
+
+    const save = () => { if (shift) store.set(key, shift); };
+    const say = (text, kind = 'info') => {
+      log.unshift({ at: now(), text, kind });
+      if (log.length > 300) log.length = 300;
+    };
+    function problem(id, text) {
+      if (!problems.has(id)) { problems.set(id, text); say(text, 'problem'); try { sound(); } catch { /* ignore */ } }
+    }
+    const solved = id => problems.delete(id);
+
+    /** Reload the shared recipe from the queue repo; create it there on first use. */
+    async function refreshRecipe() {
+      const q = queue(); if (!q) return;
+      const r = await q.read('recipes/' + recipe.slug + '.json');
+      if (r.error) return problem('recipe', 'Could not load the recipe: ' + r.error + ' Using the last copy.');
+      solved('recipe');
+      if (!r.found) {
+        const c = await q.create('recipes/' + recipe.slug + '.json', recipe, 'Scout: first copy of recipe ' + recipe.name);
+        if (c.created) { recipeSha = c.sha || ''; store.set('scout:recipeSha', recipeSha); say('Recipe saved to the queue repo.'); }
+        return;
+      }
+      if (r.sha === recipeSha) return;
+      const errs = R.validate(r.data);
+      if (errs.length) return problem('recipe-bad', 'The saved recipe has problems, so the last good copy is used: ' + errs[0]);
+      solved('recipe-bad');
+      recipe = r.data; recipeSha = r.sha;
+      store.set('scout:recipe', recipe); store.set('scout:recipeSha', recipeSha);
+      say('Recipe loaded: ' + recipe.name + ' v' + recipe.version + '.');
+    }
+
+    async function send(n, st, v) {
+      const q = queue();
+      if (!q) { st.status = 'held'; return problem('nokey', 'No GitHub key: claimed rows wait here until you add one.'); }
+      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString() });
+      const r = await q.create('events/' + book + '/' + n + '.json', data, 'Scout: row ' + n);
+      if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
+      solved('send'); solved('nokey');
+      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : 'Sent to Dock';
+      say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
+    }
+
+    async function alert(n, st, v) {
+      const q = queue(); if (!q || st.alerted) return;
+      const r = await q.create('alerts/' + book + '/' + n + '.json',
+        { v: 1, row: n, label: v.label, headline: v.headline, reason: st.reason, at: new Date(now()).toISOString() }, 'Scout: alert row ' + n);
+      if (!r.error) { st.alerted = true; say('Alert posted for row ' + n + ' (' + v.label + ').', 'alert'); }
+    }
+
+    /** One full check. Safe to call any time; overlapping calls are skipped. */
+    async function check() {
+      if (!shift || busy) return;
+      busy = true;
+      try {
+        await refreshRecipe();
+        const fields = recipe.fields;
+        const width = R.width(recipe);
+        last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0]);
+        solved('excel');
+        const start = shift.startRow;
+        const texts = last >= start ? await sheet.readText(recipe.sheet, start, last, width) : [];
+        const rows = texts.map((cells, i) => ({ row: start + i, cells }));
+        // Links and colours are read only for rows that still need a decision.
+        const open = rows.filter(r => !FINAL.has((shift.rows[r.row] || {}).status));
+        const detailed = new Set(open.map(r => r.row));
+        const linkCols = fields.links.cols.map(R.colIndex);
+        const colourCols = Object.values(fields).filter(f => f.read === 'colour').flatMap(f => f.cols.map(R.colIndex));
+        await sheet.readDetails(recipe.sheet, open, linkCols, colourCols);
+
+        posted = 0;
+        const t = now();
+        for (const r of rows) {
+          const v = R.view(r.cells, recipe);
+          if (R.clean(v.headline)) posted++;
+          const st = shift.rows[r.row] = shift.rows[r.row] || {};
+          st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
+          st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
+          if (st.status === 'sent') continue;                      // ours, done for this shift
+          const outcome = R.evaluate(v, recipe, shift.me);
+          st.reason = outcome.reason;
+          if (outcome.result === 'notready') { st.status = 'notready'; continue; }
+          if (!st.firstSeen) st.firstSeen = t;
+          const settle = (Number(recipe.ready.settleMinutes) || 0) * 60000;
+          const left = st.firstSeen + settle - t;
+          if (left > 0 && (outcome.result === 'claim' || outcome.result === 'mine')) { st.status = 'settling'; st.left = left; continue; }
+          if (outcome.result === 'claim' || outcome.result === 'mine') {
+            // A row that was someone else's a minute ago: read its colour and links before claiming.
+            if (!detailed.has(r.row)) { st.status = 'open'; st.reason = 'Changed; checking again'; continue; }
+            if (shift.paused) { st.status = 'paused'; st.reason = 'Paused: not claiming'; continue; }
+            if (outcome.result === 'claim') {
+              const c = await sheet.claim(recipe.sheet, r.row, fields.drafter.cols[0], fields.headline.cols[0], v.headline, shift.me);
+              if (!c.ok) { st.status = c.taken ? 'others' : 'open'; st.reason = c.reason; say('Row ' + r.row + ': ' + c.reason, c.taken ? 'info' : 'problem'); continue; }
+              st.mine = true;
+              say('Row ' + r.row + ': your name written in ' + fields.drafter.cols[0] + '.');
+            }
+            await send(r.row, st, v);
+            continue;
+          }
+          st.status = outcome.result;                              // manual | skip | wait | others | done
+          if (outcome.result === 'manual' && R.wantsAlert(outcome, v, recipe)) await alert(r.row, st, v);
+        }
+        // Dock's heartbeat: the time Dock last picked something up.
+        const q = queue();
+        if (q) { const d = await q.read('status/dock.json'); if (d.found) dock = d.data; }
+        lastError = '';
+      } catch (e) {
+        lastError = e && e.message || String(e);
+        problem('excel', 'Check failed: ' + lastError + ' Retrying next minute.');
+      } finally {
+        lastCheck = now();
+        busy = false;
+        save();
+        onChange();
+      }
+    }
+
+    function counts() {
+      const c = { posted, scout: 0, manual: 0, others: 0, open: 0, settling: 0, held: 0, finished: 0, mineTotal: 0, skipped: 0 };
+      if (!shift) return c;
+      for (const st of Object.values(shift.rows)) {
+        if (st.status === 'sent' || st.status === 'held') c.scout++;
+        else if (st.status === 'manual' || (st.status === 'done' && st.mine)) c.manual++;
+        else if (st.status === 'others' || (st.status === 'done' && !st.mine)) c.others++;
+        else if (st.status === 'skip') c.skipped++;
+        if (st.status === 'settling') c.settling++;
+        if (st.status === 'held') c.held++;
+        if (st.mine) c.mineTotal++;
+        if (st.finished) c.finished++;
+      }
+      c.open = Math.max(0, c.posted - c.scout - c.manual - c.others - c.skipped);
+      return c;
+    }
+
+    function summary() {
+      if (!shift) return '';
+      const c = counts();
+      const list = s => Object.entries(shift.rows).filter(([, st]) => st.status === s).map(([n]) => n).join(', ') || '-';
+      return [
+        'Scout shift summary',
+        'Started ' + new Date(shift.startedAt).toLocaleString() + ' · rows ' + shift.startRow + '–' + Math.max(last, shift.startRow),
+        'Events posted: ' + c.posted,
+        'Mine by Scout: ' + c.scout + ' (' + list('sent') + ')',
+        'Mine manual: ' + c.manual + ' (' + list('manual') + ')',
+        'Done by others: ' + c.others,
+        'Still open: ' + c.open,
+        'My drafts finished (N = Yes): ' + c.finished + ' of ' + c.mineTotal,
+        c.held ? 'Claimed but not sent: ' + list('held') : '',
+      ].filter(Boolean).join('\n');
+    }
+
+    return {
+      get shift() { return shift; }, get recipe() { return recipe; }, get recipeSha() { return recipeSha; },
+      get log() { return log; }, get problems() { return problems; }, get lastCheck() { return lastCheck; },
+      get dock() { return dock; }, get busy() { return busy; }, get lastRow() { return last; },
+      counts, summary, check, refreshRecipe,
+      start(startRow, me) {
+        shift = { startRow, me, startedAt: now(), paused: false, rows: {} };
+        save(); say('Shift started at row ' + startRow + ' as ' + me + '.');
+        this.resume();
+      },
+      resume() {
+        clearInterval(timer);
+        const every = Math.max(1, Number(recipe.session.everyMinutes) || 1) * 60000;
+        timer = setInterval(check, every);
+        check();
+      },
+      pause(on) { if (shift) { shift.paused = on; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
+      end() {
+        const text = summary();
+        clearInterval(timer); timer = null;
+        if (shift) { store.set('scout:lastSummary', text); store.remove(key); }
+        shift = null; say('Shift ended.'); onChange();
+        return text;
+      },
+      setRecipe(r, sha) { recipe = r; recipeSha = sha; store.set('scout:recipe', r); store.set('scout:recipeSha', sha); },
+      stopTimer() { clearInterval(timer); timer = null; },
+    };
+  }
+
+  const api = { createEngine };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.ScoutEngine = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

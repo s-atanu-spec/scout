@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scout</title>
+  <!-- Microsoft's official Office library. Scout's only other network calls go to api.github.com. -->
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="style.css?v=0.6.0">
+</head>
+<body>
+  <header>
+    <div class="top">
+      <img src="icon-64.png" alt="" width="28" height="28">
+      <b class="name">Scout</b>
+      <span id="status" class="pill">Starting…</span>
+    </div>
+    <nav id="tabs" role="tablist">
+      <button role="tab" data-tab="shift" aria-selected="true">Shift</button>
+      <button role="tab" data-tab="recipe" aria-selected="false">Recipe</button>
+      <button role="tab" data-tab="log" aria-selected="false">Log</button>
+    </nav>
+  </header>
+  <main id="view" aria-live="polite"></main>
+  <footer>Scout <span id="ver"></span> · Atanu Sarkar, made with Claude</footer>
+  <div id="toast" role="status" hidden></div>
+
+  <script src="recipe.js?v=0.6.0"></script>
+  <script src="queue.js?v=0.6.0"></script>
+  <script src="sheet.js?v=0.6.0"></script>
+  <script src="engine.js?v=0.6.0"></script>
+  <script src="ui.js?v=0.6.0"></script>
+</body>
+</html>

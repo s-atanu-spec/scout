@@ -1,0 +1,109 @@
+/*
+ * Scout 0.6 - the only file that talks to Excel.
+ * Reads display text, hyperlinks and fill colours. Writes one cell (the
+ * drafter column) and only after re-checking the row, then reads it back.
+ */
+(function (root) {
+  'use strict';
+  const R = root.ScoutRecipe || (typeof require !== 'undefined' ? require('./recipe.js') : null);
+
+  function createSheet(excel) {
+    const run = fn => excel.run(fn);
+
+    /** Last row whose headline column has text (labels typed alone in other columns do not count). */
+    async function lastRow(sheetName, headlineCol) {
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName);
+        const used = ws.getUsedRangeOrNullObject(true);
+        used.load('rowIndex,rowCount');
+        await ctx.sync();
+        if (used.isNullObject) return 1;
+        const end = used.rowIndex + used.rowCount;
+        const col = ws.getRange(headlineCol + '1:' + headlineCol + end);
+        col.load('values');
+        await ctx.sync();
+        for (let i = col.values.length - 1; i >= 0; i--) if (String(col.values[i][0]).trim()) return i + 1;
+        return 1;
+      });
+    }
+
+    /** Display text of rows start..end, columns A..(width). Returns array of arrays of { text }. */
+    async function readText(sheetName, start, end, width) {
+      if (end < start) return [];
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName);
+        const range = ws.getRangeByIndexes(start - 1, 0, end - start + 1, width);
+        range.load('text');
+        await ctx.sync();
+        return range.text.map(row => row.map(text => ({ text })));
+      });
+    }
+
+    /**
+     * Add hyperlinks and fill colours for chosen rows, in one round trip.
+     * rows: [{ row, cells }], linkCols / colourCols: zero-based column numbers.
+     */
+    async function readDetails(sheetName, rows, linkCols, colourCols) {
+      if (!rows.length) return;
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName);
+        const jobs = [];
+        for (const r of rows) {
+          for (const c of linkCols) {
+            if (!String(r.cells[c] && r.cells[c].text || '').trim()) continue;
+            const cell = ws.getCell(r.row - 1, c); cell.load('hyperlink');
+            jobs.push(() => { r.cells[c].link = cell.hyperlink && cell.hyperlink.address || ''; });
+          }
+          for (const c of colourCols) {
+            const cell = ws.getCell(r.row - 1, c); cell.format.fill.load('color');
+            jobs.push(() => { (r.cells[c] = r.cells[c] || { text: '' }).fill = cell.format.fill.color; });
+          }
+        }
+        await ctx.sync();
+        jobs.forEach(j => j());
+      });
+    }
+
+    /**
+     * Write the name into the drafter cell, safely:
+     * the cell must be empty (no value, no formula) and the headline unchanged.
+     * Returns { ok } or { ok: false, reason }.
+     */
+    async function claim(sheetName, row, drafterCol, headlineCol, expectHeadline, name) {
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName);
+        const cell = ws.getRange(drafterCol + row);
+        const head = ws.getRange(headlineCol + row);
+        cell.load('values,formulas'); head.load('text');
+        await ctx.sync();
+        const now = R.clean(head.text[0][0]);
+        if (now !== R.clean(expectHeadline)) return { ok: false, reason: 'Headline changed just now; will check again.' };
+        const value = R.clean(cell.values[0][0]);
+        const formula = String(cell.formulas[0][0] ?? '');
+        if (value && value.toLowerCase() === name.toLowerCase()) return { ok: true, already: true };
+        if (value || formula.startsWith('=')) return { ok: false, reason: 'M was taken by ' + (value || 'a formula') + ' just now.', taken: true };
+        cell.values = [[name]];
+        await ctx.sync();
+        cell.load('values');
+        await ctx.sync();
+        const back = R.clean(cell.values[0][0]);
+        if (back.toLowerCase() !== name.toLowerCase()) return { ok: false, reason: 'Your name did not stick in M (reads "' + back + '"). Not sent.' };
+        return { ok: true };
+      });
+    }
+
+    async function sheetNames() {
+      return run(async ctx => {
+        const s = ctx.workbook.worksheets; s.load('items/name');
+        await ctx.sync();
+        return s.items.map(x => x.name);
+      });
+    }
+
+    return { lastRow, readText, readDetails, claim, sheetNames };
+  }
+
+  const api = { createSheet };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.ScoutSheet = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
