@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.8.0';
+  const VERSION = '0.8.1';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -190,7 +190,7 @@
         <div class="list">${shown.length ? shown.slice(0, 80).map(([n2, st]) => itemHtml(n2, st)).join('') : '<p class="item muted">Nothing here yet.</p>'}</div>
       </section>
       <div class="actbar"><div class="row">
-        <button class="grow" data-act="pause">${sh.paused ? '▶ Resume claiming' : '❚❚ Pause (break)'}</button>
+        <button class="grow primary" data-act="pause">${sh.paused ? '▶ Resume claiming' : '❚❚ Pause (break)'}</button>
         <button class="grow danger" data-act="end">${endArmed ? 'Tap again to end' : 'End shift'}</button>
       </div>
       <p class="small faint" style="text-align:center">Keep this pane and the Excel tab open. Other windows can be in front.</p></div>`;
