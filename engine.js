@@ -61,10 +61,23 @@
       const q = queue();
       if (!q) { st.status = 'held'; return problem('nokey', 'No GitHub key: claimed rows wait here until you add one.'); }
       const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString() });
-      const r = await q.create('events/' + book + '/' + n + '.json', data, 'Scout: row ' + n);
+      const path = 'events/' + book + '/' + n + '.json';
+      let r = await q.create(path, data, 'Scout: row ' + n);
+      if (r.exists) {
+        // A file for this row is already there. Same row content and recent: it really is ours.
+        // Different content or older than 18 h: a leftover from an earlier test or day - replace it.
+        const cur = await q.read(path);
+        const old = cur.found ? cur.data || {} : null;
+        const age = old && old.claimedAt ? now() - new Date(old.claimedAt).getTime() : Infinity;
+        const differs = old && (String(old.headline || '') !== String(data.headline || '') || JSON.stringify(old.links || []) !== JSON.stringify(data.links || []) || String(old.country || '') !== String(data.country || ''));
+        if (cur.found && (differs || age > 18 * 3600000)) {
+          const sv = await q.save(path, data, cur.sha, 'Scout: row ' + n + ' (replaces an old copy)');
+          r = sv.error ? { error: sv.error } : { created: true, replaced: true };
+        }
+      }
       if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
       solved('send'); solved('nokey');
-      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : 'Sent to Dock'; st.sentLinks = (v.links || []).slice();
+      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice();
       say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
@@ -167,6 +180,7 @@
           const st = shift.rows[r.row] = shift.rows[r.row] || {};
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
+          if (st.status === 'sent' && st.reason === 'Already in the queue' && !st.verified) { await send(r.row, st, v); continue; } // older Scout: check that copy once
           if (st.status === 'sent') { await watchLinks(r.row, st, v); continue; } // ours: only watch for new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
