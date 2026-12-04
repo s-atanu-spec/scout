@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.8.1';
+  const VERSION = '0.9.0';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -170,16 +170,17 @@
       ${!running ? `<section class="card notice"><h2>Your shift is saved</h2><p>Started at row ${sh.startRow} as ${esc(sh.me)}.</p>
         <button class="primary big" data-act="resume">Continue shift from row ${sh.startRow}</button></section>` : ''}
       <section class="card">
-        <div class="row"><span class="big-number">${c.posted}</span><span class="grow muted">events posted since row ${sh.startRow}</span></div>
-        <div class="bar" aria-hidden="true"><div style="width:${pct(c.scout)};background:#0f766e"></div><div style="width:${pct(c.manual)};background:#2457c5"></div><div style="width:${pct(c.others)};background:#9aa1ab"></div><div style="width:${pct(c.open)};background:#e0a100"></div></div>
-        <div class="grid2">
-          <div class="legend"><i style="background:#0f766e"></i>Mine · by Scout<b>${c.scout}</b></div>
-          <div class="legend"><i style="background:#2457c5"></i>Mine · manual<b>${c.manual}</b></div>
-          <div class="legend"><i style="background:#9aa1ab"></i>Done by others<b>${c.others}</b></div>
-          <div class="legend"><i style="background:#e0a100"></i>Open${c.settling ? ` <span class="faint">(${c.settling} waiting)</span>` : ''}<b>${c.open}</b></div>
+        <div class="hero"><span class="big-number">${c.posted}</span><span class="grow"><b>events posted</b><br><span class="muted small">since row ${sh.startRow} · ${c.mineTotal} mine</span></span></div>
+        <div class="bar" aria-hidden="true"><div style="width:${pct(c.scout)};background:var(--brand)"></div><div style="width:${pct(c.manual)};background:var(--manual)"></div><div style="width:${pct(c.others)};background:var(--grey)"></div><div style="width:${pct(c.open)};background:#d99a00"></div></div>
+        <div class="tiles">
+          <div class="tile t-scout"><b>${c.scout}</b><span>Mine · by Scout</span></div>
+          <div class="tile t-manual"><b>${c.manual}</b><span>Mine · manual</span></div>
+          <div class="tile t-others"><b>${c.others}</b><span>Done by others</span></div>
+          <div class="tile t-open"><b>${c.open}</b><span>Open${c.settling ? ` · ${c.settling} waiting` : ''}</span></div>
         </div>
-        <div class="soft row"><span class="grow">My drafts finished (N = Yes)</span><b>${c.finished} of ${c.mineTotal}</b></div>
-        <div class="row small muted"><span class="grow">Checked ${time(engine.lastCheck)}${engine.busy ? ' · checking…' : ''}</span><span>${dockLine}</span></div>
+        <div class="fin"><div class="row"><span class="grow">My drafts finished <span class="faint">(N = Yes)</span></span><b>${c.finished} of ${c.mineTotal}</b></div>
+          <div class="minibar"><div style="width:${c.mineTotal ? Math.round(100 * c.finished / c.mineTotal) : 0}%"></div></div></div>
+        <div class="row statchips"><span class="schip ${engine.busy ? 'busy' : 'ok'}"><i></i>${engine.busy ? 'Checking…' : 'Checked ' + time(engine.lastCheck)}</span><span class="schip ${engine.dock && engine.dock.lastPickup ? (dockLate ? 'bad' : 'ok') : 'none'}"><i></i>${dockLine}</span></div>
         ${dockLate ? '<div class="warn">Dock has not picked up for over 10 minutes. Is Dock open in your drafting profile?</div>' : ''}
       </section>
       <section class="card">
@@ -258,7 +259,8 @@
         ${R.NO_VALUES.includes(rule.test) ? '' : `<input aria-label="Rule ${i + 1} values" data-bind="rules.${i}.values" data-kind="list" value="${esc((rule.values || []).join(', '))}" placeholder="Words, separated by commas">`}
         <div class="rline"><b class="small">THEN</b>
           <select aria-label="Rule ${i + 1} result" data-bind="rules.${i}.result">${['manual', 'skip', 'wait', 'others', 'done'].map(k => opt(k, rule.result, R.RESULTS[k])).join('')}</select>
-          <input aria-label="Rule ${i + 1} note" data-bind="rules.${i}.note" value="${esc(rule.note || '')}" placeholder="Note shown in the list"></div>
+          <span class="faint small">note ↓</span></div>
+        <input aria-label="Rule ${i + 1} note" data-bind="rules.${i}.note" value="${esc(rule.note || '')}" placeholder="Note shown in the list">
         <div class="rline tools"><label class="small"><input type="checkbox" data-bind="rules.${i}.on" data-kind="bool"${rule.on !== false ? ' checked' : ''}> On</label>
           <span class="grow"></span><button class="icon" data-act="rule-up" data-v="${i}" aria-label="Move rule ${i + 1} up">↑</button><button class="icon" data-act="rule-down" data-v="${i}" aria-label="Move rule ${i + 1} down">↓</button><button class="icon" data-act="rule-del" data-v="${i}" aria-label="Delete rule ${i + 1}">Delete</button></div>
       </div>`;

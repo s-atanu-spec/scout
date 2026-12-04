@@ -118,3 +118,28 @@ textarea.summary { width: 100%; font: 12px/1.5 "Cascadia Mono", Consolas, monosp
 .actbar { position: sticky; bottom: 0; z-index: 2; margin: 0 -12px -12px; padding: 10px 12px 12px; background: linear-gradient(to top, var(--bg) 75%, transparent); display: flex; flex-direction: column; gap: 6px; }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* 0.9: Shift summary in Scribe's style: tinted tiles, a finish bar, status chips */
+.hero { display: flex; align-items: center; gap: 12px; }
+.hero b { font-size: 14.5px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile { border-radius: 10px; padding: 9px 11px; border: 1px solid var(--line2); display: flex; flex-direction: column; gap: 1px; }
+.tile b { font: 750 24px/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+.tile span { font-size: 12px; color: var(--muted); }
+.tile.t-scout { background: var(--brand-bg); border-color: var(--brand-line); } .tile.t-scout b { color: var(--brand-ink); }
+.tile.t-manual { background: var(--manual-bg); border-color: #cfdcf5; } .tile.t-manual b { color: var(--manual); }
+.tile.t-others { background: var(--soft); } .tile.t-others b { color: var(--muted); }
+.tile.t-open { background: var(--wait-bg); border-color: #ecd29c; } .tile.t-open b { color: var(--wait); }
+.fin { display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; border-radius: 10px; background: var(--soft); font-size: 12.5px; }
+.minibar { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.minibar > div { height: 100%; border-radius: 999px; background: var(--sent); }
+.statchips { gap: 6px; }
+.schip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--soft); color: var(--muted); }
+.schip i { width: 7px; height: 7px; border-radius: 50%; background: var(--grey); }
+.schip.ok { background: var(--sent-bg); color: var(--sent); } .schip.ok i { background: var(--sent); }
+.schip.busy { background: var(--wait-bg); color: var(--wait); } .schip.busy i { background: #d99a00; animation: pulse 1s infinite; }
+.schip.bad { background: var(--bad-bg); color: var(--bad); } .schip.bad i { background: var(--bad); }
+.rule .rline > b:first-child { min-width: 14px; }
+.rule .rline select[data-bind$=".result"] { flex: 0 0 150px; }
+.rule .rline select[data-bind$=".test"] { flex: 1.15 1 0; }
+.rule .rline .icon { min-height: 30px; }
