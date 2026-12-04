@@ -13,3 +13,4 @@ button.link { color: #2457c5; }
 .tabs2{display:flex;gap:4px}.tabs2 button{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid #d0d7de;background:#fff;cursor:pointer}.tabs2 button.on{background:#1f2328;color:#fff;border-color:#1f2328}
 .grp{margin:10px 0 2px;font-weight:600;text-transform:none}
 .grp{padding:0 14px}
+button.armed{background:#cf222e !important;color:#fff !important;border-color:#cf222e !important}

@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.2.3';
+  const VERSION = '0.2.4';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,6 +9,18 @@
   const mem = {};
   const store = { get: k => { try { const v = ls ? ls.getItem(k) : mem[k]; return v ? JSON.parse(v) : null; } catch { return null; } }, set: (k, v) => { const t = JSON.stringify(v); if (ls) ls.setItem(k, t); else mem[k] = t; } };
   let conn = store.get('scribe:conn') || store.get('scout:conn') || { repo: 's-atanu-spec/scout-queue', token: '' };
+  // Word add-ins cannot show confirm() boxes (they silently say "no"). Ask in the button instead:
+// the first click arms it for 5 seconds, the second click does it. Kept outside the button, so a redraw
+// of the panel in between does not lose it.
+let armedAct = '', armedAt = 0;
+const armed = (btn, text) => {
+  const act = btn.dataset.act;
+  if (armedAct === act && Date.now() - armedAt < 5000) { armedAct = ''; return true; }
+  armedAct = act; armedAt = Date.now();
+  const old = btn.textContent; btn.textContent = text; btn.classList.add('armed');
+  setTimeout(() => { if (btn.isConnected && btn.classList.contains('armed')) { btn.textContent = old; btn.classList.remove('armed'); } }, 5000);
+  return false;
+};
   let queueObj = null, editConn = !conn.token, shifts = [], scribe = null, timer = null, listTab = null;
   // Shift ids are the UTC start time: 20261204-0840 → 4 Dec 08:40 UTC.
   const shiftStart = id => { const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(id || ''); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : 0; };
@@ -143,10 +155,10 @@
     else if (act === 'refresh') loadShifts();
     else if (act === 'ptab') { listTab = b.dataset.v; render(); }
     else if (act === 'end') {
-      if (!confirm('End this shift in Scribe? Pasting stops and the list moves to Earlier. Nothing in the document changes.')) return;
+      if (!armed(b, 'Click again to end the shift')) return;
       clearInterval(timer); scribe.end(); store.remove ? store.remove('scribe:shift:' + docAdapter.name()) : store.set('scribe:shift:' + docAdapter.name(), ''); listTab = null; loadShifts();
     } else if (act === 'clearlist') {
-      if (!confirm('Clear the Earlier list in this document? Only the list is cleared: the pasted text stays in the document, and Scribe still never pastes a draft twice (the queue remembers).')) return;
+      if (!armed(b, 'Click again to clear the list (the document text stays)')) return;
       const info = settings().get('scribe:pasted') || {}; const keep = {};
       for (const [k, x] of Object.entries(info)) if (scribe && scribe.shift && (x.shift === scribe.shift || (!x.shift && x.at >= shiftStart(scribe.shift)))) keep[k] = x;
       settings().set('scribe:pasted', keep); await new Promise(res => settings().saveAsync(() => res())); render();
