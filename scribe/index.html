@@ -6,8 +6,6 @@
   <title>Scribe</title>
   <!-- Microsoft's official Office library. Scribe's only other network calls go to api.github.com. -->
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <link rel="stylesheet" href="../style.css?v=0.7.0">
-  <link rel="stylesheet" href="scribe.css?v=0.2.4">
 </head>
 <body>
   <header>
@@ -20,8 +18,16 @@
   <main id="view" aria-live="polite"></main>
   <footer>Scribe <span id="ver"></span> · Atanu Sarkar, made with Claude</footer>
   <div id="toast" role="status" hidden></div>
-  <script src="../queue.js?v=0.7.0"></script>
-  <script src="scribe-core.js?v=0.2.4"></script>
-  <script src="scribe.js?v=0.2.4"></script>
+  <!-- Loader: always asks for the newest build (no cache), so updates show at once in Excel and Word. -->
+  <script>
+  (function () {
+    var css = ["../style.css", "scribe.css"], js = ["../queue.js", "scribe-core.js", "scribe.js"];
+    function go(v) {
+      css.forEach(function (h) { var l = document.createElement("link"); l.rel = "stylesheet"; l.href = h + "?v=" + v; document.head.appendChild(l); });
+      js.forEach(function (s) { var e = document.createElement("script"); e.src = s + "?v=" + v; e.async = false; document.body.appendChild(e); });
+    }
+    fetch("../version.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) { go(j.build); }).catch(function () { go(Date.now()); });
+  })();
+  </script>
 </body>
 </html>
