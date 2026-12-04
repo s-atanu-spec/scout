@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.2.1';
+  const VERSION = '0.2.2';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,7 +9,9 @@
   const mem = {};
   const store = { get: k => { try { const v = ls ? ls.getItem(k) : mem[k]; return v ? JSON.parse(v) : null; } catch { return null; } }, set: (k, v) => { const t = JSON.stringify(v); if (ls) ls.setItem(k, t); else mem[k] = t; } };
   let conn = store.get('scribe:conn') || store.get('scout:conn') || { repo: 's-atanu-spec/scout-queue', token: '' };
-  let queueObj = null, editConn = !conn.token, shifts = [], scribe = null, timer = null;
+  let queueObj = null, editConn = !conn.token, shifts = [], scribe = null, timer = null, listTab = null;
+  // Shift ids are the UTC start time: 20261204-0840 → 4 Dec 08:40 UTC.
+  const shiftStart = id => { const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(id || ''); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : 0; };
   const queue = () => (conn.token ? (queueObj = queueObj || Q.createQueue(conn)) : null);
   function toast(t) { const el = $('toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { el.hidden = true; }, 3000); }
 
@@ -72,10 +74,14 @@
     else { st.className = 'pill'; st.textContent = 'Stopped'; }
     const info = s ? (settings().get('scribe:pasted') || {}) : {};
     const pastedHere = Object.entries(info).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+    const cur = s && s.shift;
+    const inCur = x => cur && (x.shift === cur || (!x.shift && x.at >= shiftStart(cur)));   // older pastes carry no shift: use the time
+    const thisShift = pastedHere.filter(([, x]) => inCur(x));
+    const earlier = pastedHere.filter(([, x]) => !inCur(x));
     let h = '';
     if (s && s.problem) h += '<section class="card problem"><b>' + esc(s.problem) + '</b></section>';
     h += '<section class="card"><div class="small muted">This document</div><div class="docname">' + esc(docAdapter.name()) + '</div>' +
-      '<div class="stat2"><div style="background:#eef7f0"><b style="color:#1a7f37">' + pastedHere.length + '</b><span class="small muted">Pasted here</span></div><div style="background:#eef3fc"><b style="color:#2457c5">' + (s ? s.waiting : 0) + '</b><span class="small muted">Approved, coming</span></div></div>';
+      '<div class="stat2"><div style="background:#eef7f0"><b style="color:#1a7f37">' + (cur ? thisShift.length : pastedHere.length) + '</b><span class="small muted">' + (cur ? 'Pasted this shift' : 'Pasted here') + '</span></div><div style="background:#eef3fc"><b style="color:#2457c5">' + (s ? s.waiting : 0) + '</b><span class="small muted">Approved, coming</span></div></div>';
     if (!conn.token) h += '<p class="small">Add the GitHub key below first.</p>';
     else if (s && s.running) {
       const newer = shifts.find(x => x > s.shift);
@@ -88,7 +94,17 @@
         '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
     }
     h += '</section>';
-    h += '<section class="card"><h2>Pasted into this document</h2><div class="list">' + (pastedHere.length ? pastedHere.slice(0, 30).map(([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint" style="white-space:nowrap">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span></div>').join('') : '<div class="item small muted">Nothing yet.</div>') + '</div></section>';
+    const item = ([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint" style="white-space:nowrap">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span></div>';
+    const tab = cur ? (listTab || 'now') : 'earlier';
+    h += '<section class="card"><div class="row"><h2 class="grow">Pasted</h2>' + (cur ? '<div class="tabs2"><button data-act="ptab" data-v="now" class="' + (tab === 'now' ? 'on' : '') + '">This shift ' + thisShift.length + '</button><button data-act="ptab" data-v="earlier" class="' + (tab === 'earlier' ? 'on' : '') + '">Earlier ' + earlier.length + '</button></div>' : '') + '</div><div class="list">';
+    if (tab === 'now') h += thisShift.length ? thisShift.map(item).join('') : '<div class="item small muted">Nothing pasted in this shift yet.</div>';
+    else {
+      // Earlier pastes in this document, grouped by shift (older Scribe versions did not record the shift: grouped by day).
+      const groups = new Map();
+      for (const e of earlier) { const k = e[1].shift ? C.shiftLabel(e[1].shift) : new Date(e[1].at).toLocaleDateString([], { day: 'numeric', month: 'short' }); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+      h += groups.size ? [...groups].slice(0, 8).map(([k, list]) => '<div class="grp small muted">Shift of ' + esc(k) + ' · ' + list.length + '</div>' + list.slice(0, 30).map(item).join('')).join('') : '<div class="item small muted">Nothing from earlier shifts.</div>';
+    }
+    h += '</div></section>';
     const locked = conn.token && !editConn;
     h += '<section class="card"><div class="row"><h2 class="grow">Queue</h2>' + (locked ? '<button class="link" data-act="edit">Change key</button>' : '') + '</div>' +
       '<label class="field">Queue repo<input id="repo" value="' + esc(conn.repo) + '"' + (locked ? ' disabled' : '') + '></label>' +
@@ -122,6 +138,7 @@
       await scribe.start(id); toast('Now pasting the shift of ' + C.shiftLabel(id));
     }
     else if (act === 'refresh') loadShifts();
+    else if (act === 'ptab') { listTab = b.dataset.v; render(); }
     else if (act === 'edit') { editConn = true; render(); }
     else if (act === 'save') {
       const repo = $('repo').value.trim(), token = $('token').value.trim();

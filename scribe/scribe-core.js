@@ -53,7 +53,7 @@
           const text = clean(d.block);
           if (!text) { say('Skipped an empty draft (' + name + ').', 'problem'); continue; }
           await doc.append(text);                       // 1. into the document
-          await doc.remember(name, { row: d.row, label: d.label, title: (text.match(/^Title:\s*(.*)$/m) || [])[1] || '', at: now() }); // 2. remembered inside the doc
+          await doc.remember(name, { row: d.row, label: d.label, title: (text.match(/^Title:\s*(.*)$/m) || [])[1] || '', at: now(), shift }); // 2. remembered inside the doc
           const m = await q.create('pasted/' + shift + '/' + name, { v: 1, row: d.row || null, book: d.book || null, label: d.label || 'Normal', pastedAt: new Date(now()).toISOString(), doc: doc.name() }, 'Scribe: pasted row ' + (d.row || 'manual'));
           if (m.error) say('Pasted row ' + (d.row || '') + ', but the queue mark failed (' + m.error + '). It will be marked on the next check.', 'problem');
           else say('Pasted row ' + (d.row || 'manual') + (d.label && !/^normal$/i.test(d.label) ? ' (' + d.label + ')' : '') + '.', 'pasted');
