@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Scout 0.6.3 - Excel add-in with a Scout button on the Home tab. Upload in Excel on the web:
+  Scout 0.6.4 - Excel add-in with a Scout button on the Home tab. Upload in Excel on the web:
   Home > Add-ins > More Add-ins > My Add-ins > Upload My Add-in.
   ReadWriteDocument is needed because Scout writes two things only: your name in the
   Drafter column when it claims a row, and "Yes" in the Done column after Scribe has
@@ -12,7 +12,7 @@
            xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
            xsi:type="TaskPaneApp">
   <Id>2e1c9078-25b5-45f8-ade5-01ee13a61d8f</Id>
-  <Version>0.6.3.0</Version>
+  <Version>0.6.4.0</Version>
   <ProviderName>Atanu Sarkar</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Scout" />

@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.1.0';
+  const VERSION = '0.2.0';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,18 +23,40 @@
       const all = settings().get('scribe:pasted') || {}; all[name] = info; settings().set('scribe:pasted', all);
       await new Promise(res => settings().saveAsync(() => res()));
     },
+    /**
+     * Paste one draft in the shift doc's own format:
+     * label (bold, red highlight) · #row (bold) · "Title:" bold + title · blank line ·
+     * "Description:" bold + text · links right under it · one blank line before the next draft.
+     */
     async append(text) {
+      const lines = text.split('\n').map(l => l.trim());
+      const label = lines[0] && !/^(#\d|Title:|Description:|https?:)/.test(lines[0]) ? lines[0] : '';
+      const row = lines.find(l => /^#\d+/.test(l)) || '';
+      const title = (lines.find(l => /^Title:/.test(l)) || '').replace(/^Title:\s*/, '');
+      const desc = (lines.find(l => /^Description:/.test(l)) || '').replace(/^Description:\s*/, '');
+      const links = lines.filter(l => /^https?:\/\/\S+$/.test(l));
       await Word.run(async ctx => {
         const body = ctx.document.body;
         const last = body.paragraphs.getLastOrNullObject();
         last.load('text');
         await ctx.sync();
-        if (!last.isNullObject && last.text.trim()) body.insertParagraph('', 'End');
-        for (const line of text.split('\n')) {
-          const p = body.insertParagraph(line, 'End');
-          try { p.styleBuiltIn = Word.BuiltInStyleName.normal; } catch { /* older Word */ }
-          const url = line.trim();
-          if (/^https?:\/\/\S+$/.test(url)) { try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
+        const plain = p => { try { p.styleBuiltIn = Word.BuiltInStyleName.normal; } catch { /* older Word */ } p.font.bold = false; p.font.highlightColor = null; p.spaceAfter = 0; p.spaceBefore = 0; return p; };
+        const para = t => plain(body.insertParagraph(t, 'End'));
+        const labelled = (name, rest) => {
+          const p = para(name);
+          p.font.bold = true;
+          if (rest) { const r = p.getRange('End').insertText(' ' + rest, 'After'); r.font.bold = false; r.font.highlightColor = null; }
+          return p;
+        };
+        if (!last.isNullObject && last.text.trim()) para('');
+        if (label) { const p = para(label); p.font.bold = true; p.font.highlightColor = '#FF0000'; }
+        if (row) { const p = para(row); p.font.bold = true; }
+        labelled('Title:', title);
+        para('');
+        labelled('Description:', desc);
+        for (const url of links) {
+          const p = para(url);
+          try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ }
         }
         await ctx.sync();
       });

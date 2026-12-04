@@ -35,17 +35,22 @@
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '')) return { status: -1, error: 'Queue repo must look like owner/name.' };
       if (!token) return { status: -1, error: 'No GitHub key saved yet.' };
       let res;
+      const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), 20000) : null;   // never wait more than 20 s
       try {
         res = await doFetch(base + path.split('/').map(encodeURIComponent).join('/'), {
           ...options,
+          ...(ctl ? { signal: ctl.signal } : {}),
           cache: 'no-store',
           headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json',
             'X-GitHub-Api-Version': '2022-11-28', ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
         });
       } catch {
+        if (timer) clearTimeout(timer);
         return { status: 0, error: explain(0) };
       }
       const body = await res.json().catch(() => ({}));
+      if (timer) clearTimeout(timer);
       return { status: res.status, body, error: res.ok ? null : explain(res.status, body) };
     }
 

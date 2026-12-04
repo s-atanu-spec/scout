@@ -9,7 +9,7 @@
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
            xsi:type="TaskPaneApp">
   <Id>2e1c9078-25b5-45f8-ade5-01ee13a61d8f</Id>
-  <Version>0.6.3.0</Version>
+  <Version>0.6.4.0</Version>
   <ProviderName>Atanu Sarkar</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="Scout" />

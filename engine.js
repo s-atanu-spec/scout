@@ -18,7 +18,7 @@
     let recipeSha = store.get('scout:recipeSha') || '';
     const log = [];
     const problems = new Map();           // key -> message (sound plays once per new key)
-    let busy = false, lastCheck = 0, lastError = '', dock = null, timer = null, settleTimer = null, posted = 0, last = 0;
+    let busy = false, busySince = 0, lastCheck = 0, lastError = '', dock = null, timer = null, settleTimer = null, posted = 0, last = 0;
 
     const save = () => { if (shift) store.set(key, shift); };
     const say = (text, kind = 'info') => {
@@ -132,8 +132,14 @@
 
     /** One full check. Safe to call any time; overlapping calls are skipped. */
     async function check() {
-      if (!shift || busy) return;
-      busy = true;
+      if (!shift) return;
+      if (busy) {
+        // A call that never answers must not freeze the shift: give up on it after 2 minutes.
+        if (now() - busySince < 120000) return;
+        say('The last check did not finish in 2 minutes; starting a fresh one.', 'problem');
+      }
+      busy = true; busySince = now();
+      const mine = busySince;
       try {
         await refreshRecipe();
         const fields = recipe.fields;
@@ -204,8 +210,7 @@
         lastError = e && e.message || String(e);
         problem('excel', 'Check failed: ' + lastError + ' Retrying next minute.');
       } finally {
-        lastCheck = now();
-        busy = false;
+        if (busySince === mine) { lastCheck = now(); busy = false; }
         save();
         onChange();
       }
