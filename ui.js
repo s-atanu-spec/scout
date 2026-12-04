@@ -6,11 +6,11 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.7.1';
+  const VERSION = '0.8.0';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
-  const time = t => t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–';
+  const time = t => t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : '–';
   const NAME_FIELDS = ['analyst', 'drafter'];
 
   // ---------- storage (falls back to memory if the browser blocks it) ----------
@@ -114,7 +114,23 @@
   };
   const showLabel = l => l && R.clean(l).toLowerCase() !== 'normal' ? ' · ' + esc(l) : '';
 
+  // One chip per status, in Desk's colours.
+  const CHIP = { sent: ['sent', 'Sent'], held: ['bad', 'Not sent yet'], settling: ['wait', 'Waiting'], wait: ['wait', 'Yellow'], manual: ['manual', 'Manual'],
+    others: ['grey', 'Others'], done: ['grey', 'Done'], skip: ['grey', 'Skipped'], paused: ['wait', 'Paused'], open: ['wait', 'Open'], notready: ['grey', 'Not ready'], gone: ['grey', 'Removed'] };
   function itemHtml(n, st) {
+    const [colour, head] = STATUS[st.status] || ['#9aa1ab', st.status];
+    const [ck, cl] = CHIP[st.status] || ['grey', st.status];
+    const lab = st.label && R.clean(st.label).toLowerCase() !== 'normal' ? '<span class="lbl">' + esc(st.label) + '</span>' : '';
+    let extra = '', sub = esc(st.headline || '');
+    if (st.status === 'settling') { const left = Math.max(0, (st.firstSeen || 0) + (Number(engine.recipe.ready.settleMinutes) || 0) * 60000 - Date.now()); extra = Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0'); }
+    else if (st.status === 'manual') { extra = esc(st.reason); if (st.noticed) sub = 'Dock told · ' + sub; }
+    else if (st.status === 'done' && st.mine) extra = 'yours';
+    else if (['skip', 'open', 'held', 'paused'].includes(st.status)) extra = esc(st.reason);
+    else if (st.status === 'sent') extra = 'by Scout';
+    return `<div class="item${st.status === 'manual' ? ' manual' : ''}"><span class="dot" style="background:${colour}"></span><span class="num">${n}</span>
+      <div class="grow"><div class="head"><span class="st ${ck}">${cl}</span>${lab}${extra ? '<span class="faint" style="font-weight:500">' + extra + '</span>' : ''}</div><div class="sub">${sub}</div></div>${st.sentAt ? `<span class="when">${time(st.sentAt)}</span>` : ''}</div>`;
+  }
+  function itemHtmlOld(n, st) {
     const [colour, head] = STATUS[st.status] || ['#9aa1ab', st.status];
     let title = head, sub = esc(st.headline || '');
     if (st.status === 'settling') {
@@ -173,11 +189,11 @@
         </div>
         <div class="list">${shown.length ? shown.slice(0, 80).map(([n2, st]) => itemHtml(n2, st)).join('') : '<p class="item muted">Nothing here yet.</p>'}</div>
       </section>
-      <div class="row">
+      <div class="actbar"><div class="row">
         <button class="grow" data-act="pause">${sh.paused ? '▶ Resume claiming' : '❚❚ Pause (break)'}</button>
         <button class="grow danger" data-act="end">${endArmed ? 'Tap again to end' : 'End shift'}</button>
       </div>
-      <p class="small faint" style="text-align:center">Keep this pane and the Excel tab open. Other windows can be in front.</p>`;
+      <p class="small faint" style="text-align:center">Keep this pane and the Excel tab open. Other windows can be in front.</p></div>`;
   }
 
   function recipeLines(r) {

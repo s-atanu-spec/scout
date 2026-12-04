@@ -17,7 +17,7 @@
     const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/.exec(id || '');
     if (!m) return id || '';
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
-    return d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   };
 
   function createScribe({ doc, queue, now = () => Date.now(), onChange = () => {} }) {
@@ -31,6 +31,22 @@
       const r = await q.list('approved');
       if (r.error) return { error: r.error };
       return { list: r.items.filter(x => x.type === 'dir').map(x => x.name).sort().reverse() };
+    }
+
+    // A sign of life for Dock's pre-shift check: status/scribe.json, at most every 5 minutes
+    // (and at once when pasting starts, pauses or ends). No names: only times, the shift and the doc name.
+    let lastBeat = 0, beatSha = null;
+    async function beat(force) {
+      const q = queue(); if (!q) return;
+      if (!force && now() - lastBeat < 5 * 60000) return;
+      lastBeat = now();
+      try {
+        if (beatSha === null) { const r = await q.read('status/scribe.json'); beatSha = r.found ? r.sha : undefined; }
+        const data = { v: 1, at: new Date(now()).toISOString(), running, shift: shift || null, waiting, doc: doc.name() };
+        let r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive');
+        if (r.error) { const c = await q.read('status/scribe.json'); beatSha = c.found ? c.sha : undefined; r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive'); }
+        if (!r.error) beatSha = r.sha || beatSha;
+      } catch { /* a missed heartbeat is harmless */ }
     }
 
     async function check() {
@@ -75,14 +91,15 @@
         say(problem, 'problem');
       } finally {
         busy = false; lastCheck = now(); onChange();
+        beat(false);
       }
     }
 
     return {
       shifts, check, clean,
-      start(id) { shift = id; running = true; say('Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
-      stop() { running = false; say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
-      end() { running = false; const was = shift; shift = null; waiting = 0; problem = ''; log.length = 0; if (was) say('Shift of ' + shiftLabel(was) + ' ended. Pick the next shift when it starts.'); onChange(); },
+      start(id) { setTimeout(() => beat(true), 0); shift = id; running = true; say('Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
+      stop() { running = false; setTimeout(() => beat(true), 0); say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
+      end() { setTimeout(() => beat(true), 0); running = false; const was = shift; shift = null; waiting = 0; problem = ''; log.length = 0; if (was) say('Shift of ' + shiftLabel(was) + ' ended. Pick the next shift when it starts.'); onChange(); },
       get running() { return running; }, get shift() { return shift; }, get log() { return log; },
       get waiting() { return waiting; }, get problem() { return problem; }, get lastCheck() { return lastCheck; },
     };

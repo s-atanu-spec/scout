@@ -1,16 +1,12 @@
-/* Scribe - same light pane as Scout, with a blue accent. */
-:root { --teal: #2457c5; --teal-bg: #eef3fc; }
-button { border-color: #c7d6f5; background: #f3f7fe; color: #1d4aa8; }
-button:hover { background: #e6eefc; }
-button.primary { background: #2457c5; border-color: #2457c5; color: #fff; }
-button.primary:hover { background: #1d4aa8; }
-button.link { color: #2457c5; }
+/* Scribe 0.3 - the same family as Scout and Desk, with a blue accent (set by body.scribe in style.css). */
 .stat2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; text-align: center; }
-.stat2 > div { border-radius: 8px; padding: 8px; }
-.stat2 b { display: block; font-size: 24px; line-height: 1.1; }
-.docname { font-size: 15px; font-weight: 700; word-break: break-word; }
-.newer{background:#fff4e0;border:1px solid #f0c36d;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px;color:#6b4300}
-.tabs2{display:flex;gap:4px}.tabs2 button{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid #d0d7de;background:#fff;cursor:pointer}.tabs2 button.on{background:#1f2328;color:#fff;border-color:#1f2328}
-.grp{margin:10px 0 2px;font-weight:600;text-transform:none}
-.grp{padding:0 14px}
-button.armed{background:#cf222e !important;color:#fff !important;border-color:#cf222e !important}
+.stat2 > div { border-radius: 10px; padding: 10px 8px; border: 1px solid var(--line2); }
+.stat2 b { display: block; font: 750 28px/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+.docname { font-size: 15.5px; font-weight: 700; word-break: break-word; display: flex; gap: 8px; align-items: center; }
+.docname::before { content: ""; width: 18px; height: 22px; flex-shrink: 0; border-radius: 3px; background: linear-gradient(#2b579a, #1e3f73); box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+.newer { background: var(--wait-bg); border: 1px solid #ecd29c; border-radius: 10px; padding: 11px 12px; margin: 4px 0; font-size: 13px; color: #5c3d00; }
+.tabs2 { display: flex; gap: 2px; padding: 3px; background: var(--soft); border: 1px solid var(--line); border-radius: 10px; }
+.tabs2 button { font-size: 12.5px; padding: 3px 10px; min-height: 28px; border-radius: 7px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.tabs2 button.on { background: var(--card); color: var(--brand-ink); box-shadow: 0 1px 2px rgba(29,29,27,.12), 0 0 0 1px var(--line); }
+.grp { margin: 10px 0 2px; font-weight: 650; padding: 0 14px; }
+button.armed { background: var(--bad) !important; color: #fff !important; border-color: var(--bad) !important; }

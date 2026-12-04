@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.2.4';
+  const VERSION = '0.3.0';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,7 +108,7 @@ const armed = (btn, text) => {
         '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
     }
     h += '</section>';
-    const item = ([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint" style="white-space:nowrap">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span></div>';
+    const item = ([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint" style="white-space:nowrap">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) + '</span></div>';
     const tab = cur ? (listTab || 'now') : 'earlier';
     h += '<section class="card"><div class="row"><h2 class="grow">Pasted</h2>' + (cur ? '<div class="tabs2"><button data-act="ptab" data-v="now" class="' + (tab === 'now' ? 'on' : '') + '">This shift ' + thisShift.length + '</button><button data-act="ptab" data-v="earlier" class="' + (tab === 'earlier' ? 'on' : '') + '">Earlier ' + earlier.length + '</button></div>' : '') + '</div><div class="list">';
     if (tab === 'now') h += thisShift.length ? thisShift.map(item).join('') : '<div class="item small muted">Nothing pasted in this shift yet.</div>';
@@ -121,11 +121,12 @@ const armed = (btn, text) => {
     }
     h += '</div></section>';
     const locked = conn.token && !editConn;
-    h += '<section class="card"><div class="row"><h2 class="grow">Queue</h2>' + (locked ? '<button class="link" data-act="edit">Change key</button>' : '') + '</div>' +
+    // Connected: one quiet line (open it to change the key). Not connected: the form, open.
+    h += '<details class="fold"' + (locked ? '' : ' open') + '><summary><span class="n">⚙</span><span class="t"><b>Queue connection</b><span>' + (locked ? '<span style="color:var(--sent)">●</span> Connected · ' + esc(conn.repo) : 'Add the GitHub key to start') + '</span></span></summary><div class="body">' +
       '<label class="field">Queue repo<input id="repo" value="' + esc(conn.repo) + '"' + (locked ? ' disabled' : '') + '></label>' +
       '<label class="field">GitHub key<input id="token" type="password" autocomplete="off"' + (locked ? ' disabled value="••••••••••••••••"' : ' placeholder="github_pat_… (Contents: read and write)"') + '></label>' +
-      (locked ? '' : '<div class="row"><button class="primary" data-act="save">Save</button></div>') + '</section>';
-    if (s && s.log.length) h += '<section class="card"><h2>Log</h2><div class="small" style="max-height:180px;overflow:auto">' + s.log.slice(0, 40).map(l => '<div' + (l.kind === 'problem' ? ' style="color:#c42b1c"' : '') + '><span class="faint">' + new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</span> ' + esc(l.text) + '</div>').join('') + '</div></section>';
+      (locked ? '<div class="row"><button class="link" data-act="edit">Change key</button></div>' : '<div class="row"><button class="primary" data-act="save">Save</button></div>') + '</div></details>';
+    if (s && s.log.length) h += '<section class="card"><h2>Log</h2><div class="small" style="max-height:180px;overflow:auto;display:flex;flex-direction:column;gap:3px">' + s.log.slice(0, 40).map(l => '<div' + (l.kind === 'problem' ? ' style="color:#c42b1c"' : '') + '><span class="faint">' + new Date(l.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) + '</span> ' + esc(l.text) + '</div>').join('') + '</div></section>';
     $('view').innerHTML = h;
   }
 
