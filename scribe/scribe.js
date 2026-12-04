@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.2.2';
+  const VERSION = '0.2.3';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -87,10 +87,12 @@
       const newer = shifts.find(x => x > s.shift);
       if (newer) h += '<div class="newer"><b>A newer shift has approved drafts: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
       h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
-        '<div class="row"><button class="danger grow" data-act="stop">Stop for this shift</button><button data-act="now">Check now</button></div>';
+        '<div class="row"><button class="danger grow" data-act="stop">Pause</button><button data-act="now">Check now</button></div>' +
+        '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>';
     } else {
       h += '<label class="field">Shift (from Dock)<select id="shiftSel">' + (shifts.length ? shifts.map(x => '<option value="' + esc(x) + '">' + esc(C.shiftLabel(x)) + (x === shifts[0] ? ' · newest' : '') + '</option>').join('') : '<option value="">No approved drafts yet</option>') + '</select></label>' +
         '<div class="row"><button class="primary big grow" data-act="start"' + (shifts.length ? '' : ' disabled') + '>Start pasting into this document</button><button data-act="refresh" title="Look for shifts again">↻</button></div>' +
+        (s && s.shift ? '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>' : '') +
         '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
     }
     h += '</section>';
@@ -102,6 +104,7 @@
       // Earlier pastes in this document, grouped by shift (older Scribe versions did not record the shift: grouped by day).
       const groups = new Map();
       for (const e of earlier) { const k = e[1].shift ? C.shiftLabel(e[1].shift) : new Date(e[1].at).toLocaleDateString([], { day: 'numeric', month: 'short' }); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+      if (groups.size) h += '<div class="row" style="justify-content:flex-end;margin:4px 0"><button class="link small" data-act="clearlist">Clear this list</button></div>';
       h += groups.size ? [...groups].slice(0, 8).map(([k, list]) => '<div class="grp small muted">Shift of ' + esc(k) + ' · ' + list.length + '</div>' + list.slice(0, 30).map(item).join('')).join('') : '<div class="item small muted">Nothing from earlier shifts.</div>';
     }
     h += '</div></section>';
@@ -139,6 +142,15 @@
     }
     else if (act === 'refresh') loadShifts();
     else if (act === 'ptab') { listTab = b.dataset.v; render(); }
+    else if (act === 'end') {
+      if (!confirm('End this shift in Scribe? Pasting stops and the list moves to Earlier. Nothing in the document changes.')) return;
+      clearInterval(timer); scribe.end(); store.remove ? store.remove('scribe:shift:' + docAdapter.name()) : store.set('scribe:shift:' + docAdapter.name(), ''); listTab = null; loadShifts();
+    } else if (act === 'clearlist') {
+      if (!confirm('Clear the Earlier list in this document? Only the list is cleared: the pasted text stays in the document, and Scribe still never pastes a draft twice (the queue remembers).')) return;
+      const info = settings().get('scribe:pasted') || {}; const keep = {};
+      for (const [k, x] of Object.entries(info)) if (scribe && scribe.shift && (x.shift === scribe.shift || (!x.shift && x.at >= shiftStart(scribe.shift)))) keep[k] = x;
+      settings().set('scribe:pasted', keep); await new Promise(res => settings().saveAsync(() => res())); render();
+    }
     else if (act === 'edit') { editConn = true; render(); }
     else if (act === 'save') {
       const repo = $('repo').value.trim(), token = $('token').value.trim();

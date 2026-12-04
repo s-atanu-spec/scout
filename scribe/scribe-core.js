@@ -82,6 +82,7 @@
       shifts, check, clean,
       start(id) { shift = id; running = true; say('Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
       stop() { running = false; say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
+      end() { running = false; const was = shift; shift = null; waiting = 0; problem = ''; log.length = 0; if (was) say('Shift of ' + shiftLabel(was) + ' ended. Pick the next shift when it starts.'); onChange(); },
       get running() { return running; }, get shift() { return shift; }, get log() { return log; },
       get waiting() { return waiting; }, get problem() { return problem; }, get lastCheck() { return lastCheck; },
     };

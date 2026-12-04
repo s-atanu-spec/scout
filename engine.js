@@ -81,6 +81,15 @@
       say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
+    /** A row we sent was deleted or emptied in the sheet: tell Dock so it leaves the queue. */
+    async function removed(n, st) {
+      const q = queue(); if (!q) return;
+      const r = await q.create('notices/' + book + '/' + n + '-removed-' + now() + '.json', { v: 1, row: n, kind: 'removed', at: new Date(now()).toISOString() }, 'Scout: row ' + n + ' removed from the sheet');
+      if (r.error) return;
+      st.status = 'gone'; st.reason = 'Removed from the sheet'; st.mine = false;
+      say('Row ' + n + ' was removed from the sheet: told Dock.', 'info');
+    }
+
     /** Tell Dock about a row you draft yourself: an update, or a row with AFP/DPA. */
     async function notice(n, st, v) {
       const q = queue(); if (!q || st.noticed) return;
@@ -172,6 +181,8 @@
         const sentRows = rows.filter(r => (shift.rows[r.row] || {}).status === 'sent');
         await sheet.readDetails(recipe.sheet, sentRows, linkCols, []);
 
+        // Rows we sent that are now below the last filled row were deleted from the sheet.
+        for (const [n, st] of Object.entries(shift.rows)) if (st.status === 'sent' && Number(n) > last) await removed(Number(n), st);
         posted = 0;
         const t = now();
         for (const r of rows) {
@@ -180,6 +191,7 @@
           const st = shift.rows[r.row] = shift.rows[r.row] || {};
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
+          if (st.status === 'sent' && !R.clean(v.headline)) { await removed(r.row, st); continue; } // row emptied in the sheet
           if (st.status === 'sent' && st.reason === 'Already in the queue' && !st.verified) { await send(r.row, st, v); continue; } // older Scout: check that copy once
           if (st.status === 'sent') { await watchLinks(r.row, st, v); continue; } // ours: only watch for new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
