@@ -12,7 +12,7 @@
 
   /** The starting recipe for the event shift. Saved to the queue repo on first use. */
   const DEFAULT_RECIPE = {
-    schema: 2,
+    schema: 3,
     name: 'Event shift',
     slug: 'event-shift',
     version: 1,
@@ -31,19 +31,21 @@
       drafter:  { label: 'Drafter',  cols: ['M'], read: 'text' },
       done:     { label: 'Done',     cols: ['N'], read: 'text' },
       colour:   { label: 'Row colour', cols: ['A', 'C', 'H'], read: 'colour' },
+      agencyText: { label: 'Agency text (DPA)', cols: ['H', 'I', 'J', 'K'], read: 'agency' },
     },
     // Fully posted = A-D, G, H, L filled and a link in I-K. Claimed at the next check.
-    ready: { filled: ['analyst', 'source', 'date', 'country', 'type', 'headline', 'label', 'mainLinks'], needLink: false, settleMinutes: 1 },
+    // DPA rows often have no link: the article text in the sheet counts instead.
+    ready: { filled: ['analyst', 'source', 'date', 'country', 'type', 'headline', 'label', 'mainLinks'], orText: { field: 'mainLinks', or: 'agencyText' }, needLink: false, settleMinutes: 1 },
     rules: [
       { on: true, field: 'drafter', test: 'otherName', values: [], result: 'others', note: 'Someone else has it' },
       { on: true, field: 'done', test: 'is', values: ['Yes'], result: 'done', note: 'Completed' },
       { on: true, field: 'colour', test: 'colourIs', values: ['red'], result: 'skip', note: 'Red: not covered' },
       { on: true, field: 'type', test: 'isNot', values: ['New'], result: 'manual', note: 'Update' },
-      { on: true, field: 'source', test: 'anyWord', values: ['AFP', 'DPA'], result: 'manual', note: 'Agency source' },
-      { on: true, field: 'links', test: 'hostIn', values: AFP_HOSTS.slice(), result: 'manual', note: 'AFP link' },
+      { on: false, field: 'source', test: 'anyWord', values: ['AFP', 'DPA'], result: 'manual', note: 'Agency source (Dock 0.8 reads AFP and DPA itself)' },
+      { on: false, field: 'links', test: 'hostIn', values: AFP_HOSTS.slice(), result: 'manual', note: 'AFP link (Dock 0.8 reads AFP itself)' },
       { on: true, field: 'colour', test: 'colourIs', values: ['yellow'], result: 'wait', note: 'Yellow: needs sources' },
     ],
-    claim: { writeField: 'drafter', send: ['label', 'country', 'region', 'headline', 'links'] },
+    claim: { writeField: 'drafter', send: ['label', 'country', 'region', 'headline', 'links', 'source', 'agencyText'] },
     session: { everyMinutes: 1, sound: true },
     alerts: [
       { on: true, result: 'manual', field: 'label', values: ['PRIORITY', 'HIGH PRIORITY'] },
@@ -108,6 +110,11 @@
         const seen = new Set();
         out[name] = [];
         for (const c of list) for (const u of (c.link ? [c.link] : urlsIn(c.text))) if (!seen.has(u)) { seen.add(u); out[name].push(u); }
+      } else if (f.read === 'agency') {
+        // DPA rows: the whole article sits in one cell (H or I, sometimes later). Take the cell with "(dpa)",
+        // else the longest long text that is not just a link. Line breaks are kept.
+        const texts = list.map(c => String(c.text || '').trim()).filter(t => t && !/^https?:\/\/\S+$/.test(t));
+        out[name] = texts.find(t => /\(dpa\)/i.test(t)) || texts.filter(t => t.length > 250).sort((a, b) => b.length - a.length)[0] || '';
       } else if (f.read === 'colour') {
         out[name] = list.map(c => colourKind(c.fill));
       } else {
@@ -119,7 +126,8 @@
 
   function isReady(v, recipe) {
     const r = recipe.ready;
-    for (const f of r.filled) { const x = v[f]; if (Array.isArray(x) ? !x.length : !clean(x)) return false; }
+    const has = f => { const x = v[f]; return Array.isArray(x) ? x.length > 0 : !!clean(x); };
+    for (const f of r.filled) if (!has(f) && !(r.orText && r.orText.field === f && has(r.orText.or))) return false;
     if (r.needLink && !(v.links && v.links.length)) return false;
     return true;
   }
@@ -176,8 +184,9 @@
 
   /** Bring a recipe saved by an older Scout up to date. Returns { recipe, changed }. */
   function migrate(r) {
-    if (!r || (Number(r.schema) || 1) >= 2) return { recipe: r, changed: false };
+    if (!r || (Number(r.schema) || 1) >= 3) return { recipe: r, changed: false };
     const x = JSON.parse(JSON.stringify(r));
+    if ((Number(x.schema) || 1) >= 2) return to3(x);
     if (!x.fields.date) x.fields.date = { label: 'Date', cols: ['C'], read: 'text' };
     if (!x.fields.mainLinks) x.fields.mainLinks = { label: 'Links I–K', cols: ['I', 'J', 'K'], read: 'link' };
     if (x.fields.colour && x.fields.colour.cols.join() === 'A,H') x.fields.colour.cols = ['A', 'C', 'H'];
@@ -186,6 +195,15 @@
     x.ready.needLink = false;
     if (Number(x.ready.settleMinutes) === 4) x.ready.settleMinutes = 1;
     x.schema = 2; x.version = (Number(x.version) || 0) + 1;
+    return to3(x);
+  }
+  /** Schema 3: Dock reads AFP links and DPA text itself, so those rows are claimed and sent, not left manual. */
+  function to3(x) {
+    if (!x.fields.agencyText) x.fields.agencyText = { label: 'Agency text (DPA)', cols: ['H', 'I', 'J', 'K'], read: 'agency' };
+    x.ready.orText = { field: 'mainLinks', or: 'agencyText' };
+    for (const rule of x.rules || []) if (/^(Agency source|AFP link)/.test(rule.note || '') && rule.result === 'manual') { rule.on = false; rule.note = rule.note.replace(/ \(Dock.*\)$/, '') + ' (Dock 0.8 reads AFP and DPA itself)'; }
+    for (const f of ['source', 'agencyText']) if (!x.claim.send.includes(f)) x.claim.send.push(f);
+    x.schema = 3; x.version = (Number(x.version) || 0) + 1;
     return { recipe: x, changed: true };
   }
 
@@ -199,7 +217,7 @@
     for (const [n, f] of Object.entries(r.fields)) {
       if (!Array.isArray(f.cols) || !f.cols.length) errs.push(n + ' needs at least one column.');
       else for (const c of f.cols) if (colIndex(c) < 0 || colIndex(c) > 51) errs.push(n + ': "' + c + '" is not a column (A to AZ).');
-      if (!['text', 'link', 'colour'].includes(f.read)) errs.push(n + ': unknown read type.');
+      if (!['text', 'link', 'colour', 'agency'].includes(f.read)) errs.push(n + ': unknown read type.');
     }
     for (const need of ['drafter', 'links', 'headline']) if (!r.fields[need]) errs.push('Field "' + need + '" is required.');
     if (r.fields.drafter && r.fields.drafter.cols.length !== 1) errs.push('Drafter must be exactly one column (Scout writes there).');

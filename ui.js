@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.6.6';
+  const VERSION = '0.7.0';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -226,7 +226,7 @@
       <div class="tbl"><b class="muted">Name</b><b class="muted">Columns</b><b class="muted">Read as</b>
       ${names.map(f => `<span>${esc(r.fields[f].label || f)} <span class="faint">(${esc(f)})</span></span>
         <input aria-label="${esc(f)} columns" data-bind="fields.${f}.cols" data-kind="cols" value="${esc(r.fields[f].cols.join(', '))}">
-        <select aria-label="${esc(f)} read as" data-bind="fields.${f}.read">${['text', 'link', 'colour'].map(x => opt(x, r.fields[f].read)).join('')}</select>`).join('')}
+        <select aria-label="${esc(f)} read as" data-bind="fields.${f}.read">${['text', 'link', 'colour', 'agency'].map(x => opt(x, r.fields[f].read)).join('')}</select>`).join('')}
       </div>
       <div class="row"><input id="newField" class="grow" placeholder="New field name, e.g. eventdate"><input id="newFieldCol" style="width:60px" placeholder="F"><button class="add" data-act="add-field">Add</button></div>`;
     const readyBody = `<p class="small muted">A row is looked at only when these are filled.</p>

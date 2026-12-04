@@ -46,7 +46,7 @@
       const up = R.migrate(r.data);
       if (up.changed) {
         const s = await q.save('recipes/' + recipe.slug + '.json', up.recipe, r.sha, 'Scout: recipe upgraded to v' + up.recipe.version);
-        if (s.saved) { r.data = up.recipe; r.sha = s.sha || r.sha; say('Recipe upgraded to v' + up.recipe.version + ' (new "fully posted" rule).'); }
+        if (s.saved) { r.data = up.recipe; r.sha = s.sha || r.sha; say('Recipe upgraded to v' + up.recipe.version + ' (AFP and DPA rows now go to Dock).'); }
         else r.data = up.recipe;
       }
       const errs = R.validate(r.data);
