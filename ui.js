@@ -101,7 +101,7 @@
     if (engine.problems.size) { s.className = 'pill bad'; s.textContent = '● Needs attention'; return; }
     if (!engine.shift) { s.className = 'pill'; s.textContent = 'Off shift'; return; }
     if (!running) { s.className = 'pill paused'; s.textContent = 'Shift saved'; return; }
-    if (engine.shift.paused) { s.className = 'pill paused'; s.textContent = '❚❚ Paused'; return; }
+    if (engine.shift.paused) { s.className = 'pill paused'; s.textContent = 'Paused'; return; }
     s.className = 'pill on'; s.textContent = '● On shift · row ' + engine.shift.startRow + '+';
   }
 
@@ -191,7 +191,7 @@
         <div class="list">${shown.length ? shown.slice(0, 80).map(([n2, st]) => itemHtml(n2, st)).join('') : '<p class="item muted">Nothing here yet.</p>'}</div>
       </section>
       <div class="actbar"><div class="row">
-        <button class="grow primary" data-act="pause">${sh.paused ? '▶ Resume claiming' : '❚❚ Pause (break)'}</button>
+        <button class="grow primary" data-act="pause">${sh.paused ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px"><path d="M3 1.8v8.4L10 6z" fill="currentColor"/></svg> Resume claiming' : '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px"><rect x="2" y="1.5" width="2.6" height="9" rx="1" fill="currentColor"/><rect x="7.4" y="1.5" width="2.6" height="9" rx="1" fill="currentColor"/></svg> Pause (break)'}</button>
         <button class="grow danger" data-act="end">${endArmed ? 'Tap again to end' : 'End shift'}</button>
       </div>
       <p class="small faint" style="text-align:center">Keep this pane and the Excel tab open. Other windows can be in front.</p></div>`;
