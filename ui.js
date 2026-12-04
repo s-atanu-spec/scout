@@ -124,7 +124,7 @@
     let extra = '', sub = esc(st.headline || '');
     if (st.status === 'settling') { const left = Math.max(0, (st.firstSeen || 0) + (Number(engine.recipe.ready.settleMinutes) || 0) * 60000 - Date.now()); extra = Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0'); }
     else if (st.status === 'manual') { extra = esc(st.reason); if (st.noticed) sub = 'Dock told · ' + sub; }
-    else if (st.status === 'done' && st.mine) extra = 'yours';
+    else if (st.status === 'done' && st.mine) extra = 'by you';
     else if (['skip', 'open', 'held', 'paused'].includes(st.status)) extra = esc(st.reason);
     else if (st.status === 'sent') extra = 'by Scout';
     return `<div class="item${st.status === 'manual' ? ' manual' : ''}"><span class="dot" style="background:${colour}"></span><span class="num">${n}</span>
@@ -138,7 +138,7 @@
       title += ' · ' + Math.floor(left / 60000) + ':' + String(Math.floor(left / 1000) % 60).padStart(2, '0');
     } else if (st.status === 'sent') title += showLabel(st.label);
     else if (st.status === 'manual') { title += ' · ' + esc(st.reason) + showLabel(st.label); if (st.noticed) sub = 'Dock told · ' + sub; }
-    else if (st.status === 'done' && st.mine) title = 'Done · yours';
+    else if (st.status === 'done' && st.mine) title = 'Done by you';
     else if (['skip', 'open', 'held', 'paused'].includes(st.status)) title += ' · ' + esc(st.reason);
     return `<div class="item${st.status === 'manual' ? ' manual' : ''}"><span class="dot" style="background:${colour}"></span><span class="num">${n}</span>
       <div class="grow"><div class="head">${title}</div><div class="sub">${sub}</div></div>${st.sentAt ? `<span class="small faint">${time(st.sentAt)}</span>` : ''}</div>`;
@@ -201,7 +201,7 @@
     const words = r.rules.filter(x => x.on !== false && x.result === 'manual' && x.test !== 'hostIn').map(x =>
       x.test === 'isNot' ? 'not ' + x.values.join('/') : x.values.join(', ')).join(' · ');
     const alerts = (r.alerts || []).filter(a => a.on !== false).map(a => a.values.join(' or ')).join('; ');
-    return `<div>Claims fully posted rows ${Number(r.ready.settleMinutes) <= 1 ? 'at the <b>next check</b>' : 'after <b>' + esc(r.ready.settleMinutes) + ' min</b>'} · writes ${esc(r.fields.drafter.cols[0])}</div>
+    return `<div>Claims fully posted rows ${Number(r.ready.settleMinutes) <= 1 ? 'at the <b>next check</b>' : 'after <b>' + esc(r.ready.settleMinutes) + ' min</b>'} · writes your name in column ${esc(r.fields.drafter.cols[0])}</div>
       <div>Manual: <b>${esc(words || 'none')}</b></div><div>Alerts: ${esc(alerts || 'none')}</div>`;
   }
 
@@ -214,7 +214,7 @@
         <div><h2 style="font-size:16px">Ready for your shift?</h2><p class="muted">Scout starts at your row and never looks above it.</p></div>
         <div class="grid2">
           <label class="field">Start row<input class="big" id="startRow" type="number" min="2" value="${esc(suggestRow)}"></label>
-          <label class="field">Name in ${esc(engine.recipe.fields.drafter.cols[0])}<input class="big" id="me" value="${esc(me)}" autocomplete="off"></label>
+          <label class="field">Your name (column ${esc(engine.recipe.fields.drafter.cols[0])})<input class="big" id="me" value="${esc(me)}" autocomplete="off"></label>
         </div>
         ${suggestRow ? `<div class="soft">Last filled row is <b>${suggestRow - 1}</b>, so ${suggestRow} is the next new one.</div>` : ''}
         <button class="primary big" data-act="start">Start shift</button>
