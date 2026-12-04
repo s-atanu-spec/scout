@@ -11,7 +11,22 @@
   function createSheet(excel) {
     const run = fn => excel.run(fn);
 
-    /** Last row whose headline column has text (labels typed alone in other columns do not count). */
+    /**
+ * Excel keeps a link with a "#" in two parts: address ("https://news.afp.com/") and documentReference
+ * (the part after "#", e.g. "/c/main/actu/articles?id=…"). Join them. If the cell's own text is a longer
+ * version of the same link, use the text.
+ */
+function fullLink(h, text) {
+  if (!h) return '';
+  let u = String(h.address || '');
+  const ref = String(h.documentReference || '');
+  if (u && ref && !u.includes('#')) u = u + '#' + ref.replace(/^#/, '');
+  const t = String(text || '').trim();
+  if (/^https?:\/\/\S+$/.test(t) && u && t.length > u.length && t.startsWith(u.split('#')[0])) u = t;
+  return u;
+}
+
+/** Last row whose headline column has text (labels typed alone in other columns do not count). */
     async function lastRow(sheetName, headlineCol) {
       return run(async ctx => {
         const ws = ctx.workbook.worksheets.getItem(sheetName);
@@ -53,7 +68,7 @@
           for (const c of linkCols) {
             if (!String(r.cells[c] && r.cells[c].text || '').trim()) continue;
             const cell = ws.getCell(r.row - 1, c); cell.load('hyperlink');
-            jobs.push(() => { r.cells[c].link = cell.hyperlink && cell.hyperlink.address || ''; });
+            jobs.push(() => { r.cells[c].link = fullLink(cell.hyperlink, r.cells[c].text); });
           }
           for (const c of colourCols) {
             const cell = ws.getCell(r.row - 1, c); cell.format.fill.load('color');
