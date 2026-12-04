@@ -9,3 +9,4 @@ button.link { color: #2457c5; }
 .stat2 > div { border-radius: 8px; padding: 8px; }
 .stat2 b { display: block; font-size: 24px; line-height: 1.1; }
 .docname { font-size: 15px; font-weight: 700; word-break: break-word; }
+.newer{background:#fff4e0;border:1px solid #f0c36d;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px;color:#6b4300}

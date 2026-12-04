@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.2.0';
+  const VERSION = '0.2.1';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -78,6 +78,8 @@
       '<div class="stat2"><div style="background:#eef7f0"><b style="color:#1a7f37">' + pastedHere.length + '</b><span class="small muted">Pasted here</span></div><div style="background:#eef3fc"><b style="color:#2457c5">' + (s ? s.waiting : 0) + '</b><span class="small muted">Approved, coming</span></div></div>';
     if (!conn.token) h += '<p class="small">Add the GitHub key below first.</p>';
     else if (s && s.running) {
+      const newer = shifts.find(x => x > s.shift);
+      if (newer) h += '<div class="newer"><b>A newer shift has approved drafts: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
       h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
         '<div class="row"><button class="danger grow" data-act="stop">Stop for this shift</button><button data-act="now">Check now</button></div>';
     } else {
@@ -112,7 +114,13 @@
       clearInterval(timer); timer = setInterval(() => scribe.check(), 20000);
       await scribe.start(id); toast('Pasting into this document');
     } else if (act === 'stop') { scribe.stop(); clearInterval(timer); }
-    else if (act === 'now') scribe.check();
+    else if (act === 'now') { scribe.check(); loadShifts(); }
+    else if (act === 'switch') {
+      const id = b.dataset.id; if (!id) return;
+      scribe.stop(); store.set('scribe:shift:' + docAdapter.name(), id);
+      clearInterval(timer); timer = setInterval(() => scribe.check(), 20000);
+      await scribe.start(id); toast('Now pasting the shift of ' + C.shiftLabel(id));
+    }
     else if (act === 'refresh') loadShifts();
     else if (act === 'edit') { editConn = true; render(); }
     else if (act === 'save') {
@@ -130,6 +138,7 @@
     if (info.host !== Office.HostType.Word) { $('view').innerHTML = '<section class="card problem">Scribe runs in Word. Open it from a Word document.</section>'; return; }
     scribe = C.createScribe({ doc: docAdapter, queue, onChange: render });
     render();
+    setInterval(() => { if (scribe && scribe.running) loadShifts(); }, 120000);   // spot a newer shift
     loadShifts().then(() => {
       // Reopened in the same document during a shift: carry on where it stopped.
       const saved = store.get('scribe:shift:' + docAdapter.name());
