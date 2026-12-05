@@ -143,3 +143,6 @@ textarea.summary { width: 100%; font: 12px/1.5 "Cascadia Mono", Consolas, monosp
 .rule .rline select[data-bind$=".result"] { flex: 0 0 150px; }
 .rule .rline select[data-bind$=".test"] { flex: 1.15 1 0; }
 .rule .rline .icon { min-height: 30px; }
+/* filter tabs: one line each, whatever the pane width */
+.chips { flex-wrap: nowrap; }
+.chips .chip { white-space: nowrap; flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; }

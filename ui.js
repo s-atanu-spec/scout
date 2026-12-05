@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '0.9.0';
+  const VERSION = '1.0.0';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -338,6 +338,7 @@
   }
   /** Engine updates redraw Shift and Log; the Recipe tab is left alone while you edit. */
   function onEngineChange() {
+    if (engine && !engine.problems.has('excel')) document.documentElement.dataset.scoutSession = 'ok';
     setStatus();
     if (tab === 'recipe') return;
     if (tab === 'shift' && !engine.shift && document.activeElement && document.activeElement.tagName === 'INPUT') return;
@@ -480,15 +481,32 @@
     setInterval(() => { if (tab === 'shift' && engine && engine.shift) render(); }, 15000); // countdowns
   }
 
+  // Excel's session dropped (Office error 5012). Scout reloads its own pane once (at most every 10 minutes) and
+  // carries on with the saved shift. It also marks the page, so the Scout Keeper extension can refresh the Excel tab.
+  function onSessionLost(fails) {
+    document.documentElement.dataset.scoutSession = 'lost';
+    document.documentElement.dataset.scoutSessionFails = String(fails);
+    if (fails < 2 || !ls) return;
+    const lastReload = Number(ls.getItem('scout:lastReload') || 0);
+    if (Date.now() - lastReload < 10 * 60000) return;
+    ls.setItem('scout:lastReload', String(Date.now()));
+    ls.setItem('scout:autoResume', String(Date.now()));
+    location.reload();
+  }
+
   Office.onReady(async info => {
     $('ver').textContent = VERSION;
     if (info.host !== Office.HostType.Excel) { $('view').innerHTML = '<section class="card">Open Scout inside Excel.</section>'; return; }
     if (!Office.context.requirements.isSetSupported('ExcelApi', '1.7')) { $('view').innerHTML = '<section class="card problem">This Excel is too old for Scout (needs ExcelApi 1.7).</section>'; return; }
     book = bookId();
     sheet = S.createSheet(Excel);
-    engine = E.createEngine({ sheet, queue, store, sound: beep, onChange: onEngineChange, book });
+    engine = E.createEngine({ sheet, queue, store, sound: beep, onChange: onEngineChange, book, onSessionLost });
     wire();
     if (!engine.shift) await suggest();
+    // Back after a reload for a dropped Excel session: carry on with the shift without asking.
+    const auto = ls ? Number(ls.getItem('scout:autoResume') || 0) : 0;
+    if (auto && Date.now() - auto < 5 * 60000 && engine.shift) { ls.removeItem('scout:autoResume'); engine.resume(); running = true; }
+    document.documentElement.dataset.scoutSession = 'ok';
     render();
     checkConn();
     if (conn.token) engine.refreshRecipe().then(() => { if (!dirty) draft = null; if (tab !== 'recipe') render(); }).catch(() => {});

@@ -11,13 +11,14 @@
 
   const FINAL = new Set(['sent', 'others', 'done', 'skip']);
 
-  function createEngine({ sheet, queue, store, now = () => Date.now(), sound = () => {}, onChange = () => {}, book = 'workbook' }) {
+  function createEngine({ sheet, queue, store, now = () => Date.now(), sound = () => {}, onChange = () => {}, book = 'workbook', onSessionLost = null }) {
     const key = 'scout:shift:' + book;
     let shift = store.get(key);            // { startRow, me, startedAt, paused, rows: { [n]: state } }
     let recipe = R.migrate(store.get('scout:recipe') || JSON.parse(JSON.stringify(R.DEFAULT_RECIPE))).recipe;
     let recipeSha = store.get('scout:recipeSha') || '';
     const log = [];
     const problems = new Map();           // key -> message (sound plays once per new key)
+    let sessFails = 0;
     let busy = false, busySince = 0, lastCheck = 0, lastError = '', dock = null, timer = null, settleTimer = null, posted = 0, last = 0;
 
     const save = () => { if (shift) store.set(key, shift); };
@@ -139,13 +140,17 @@
 
     /** Counts for Dock's top strip. Numbers only, no names. */
     let statusSha = '', statusLast = '';
+    let statusAt = 0;
     async function writeStatus() {
       const q = queue(); if (!q || !q.save) return;
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
-        scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) };
+        scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow),
+        problem: lastError ? 'Check failed: ' + lastError : '' };
       const text = JSON.stringify(data);
-      if (text === statusLast) return;
+      // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
+      if (text === statusLast && now() - statusAt < 5 * 60000) return;
+      data.beat = new Date(now()).toISOString(); statusAt = now();
       if (!statusSha) { const r = await q.read('status/scout.json'); if (r.found) statusSha = r.sha; }
       const r = await q.save('status/scout.json', { ...data, at: new Date(now()).toISOString() }, statusSha, 'Scout: counts');
       if (r.saved) { statusSha = r.sha || ''; statusLast = text; }
@@ -167,7 +172,7 @@
         const fields = recipe.fields;
         const width = R.width(recipe);
         last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0]);
-        solved('excel');
+        solved('excel'); lastError = ''; sessFails = 0;
         const start = shift.startRow;
         const texts = last >= start ? await sheet.readText(recipe.sheet, start, last, width) : [];
         const rows = texts.map((cells, i) => ({ row: start + i, cells }));
@@ -187,7 +192,7 @@
         const t = now();
         for (const r of rows) {
           const v = R.view(r.cells, recipe);
-          if (R.clean(v.headline)) posted++;
+          if (R.clean(v.headline) && R.clean(v.country)) posted++;   // a real event: half-filled rows (someone typing below) do not count
           const st = shift.rows[r.row] = shift.rows[r.row] || {};
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
@@ -217,6 +222,7 @@
             continue;
           }
           st.status = outcome.result;                              // manual | skip | wait | others | done
+          if (outcome.result === 'manual') st.wasManual = true;
           if (outcome.result === 'manual') await notice(r.row, st, v);
         }
         shift.checked = true;
@@ -231,10 +237,15 @@
         // Dock's heartbeat: the time Dock last picked something up.
         const q = queue();
         if (q) { const d = await q.read('status/dock.json'); if (d.found) dock = d.data; }
-        lastError = '';
+        lastError = ''; sessFails = 0;
       } catch (e) {
         lastError = e && e.message || String(e);
         problem('excel', 'Check failed: ' + lastError + ' Retrying next minute.');
+        // Excel's "session has expired" (Office error 5012): tell the page, so it can reload itself, and tell Dock.
+        const lost = /session has expired|session.*invalid|InvalidOrTimedOutSession|5012/i.test(lastError);
+        sessFails = lost ? sessFails + 1 : 0;
+        try { await writeStatus(); } catch { /* the queue may be down too */ }
+        if (lost && onSessionLost) try { onSessionLost(sessFails); } catch { /* ignore */ }
       } finally {
         if (busySince === mine) { lastCheck = now(); busy = false; }
         save();
@@ -262,7 +273,7 @@
     function summary() {
       if (!shift) return '';
       const c = counts();
-      const list = s => Object.entries(shift.rows).filter(([, st]) => st.status === s).map(([n]) => n).join(', ') || '-';
+      const list = s => Object.entries(shift.rows).filter(([, st]) => st.status === s || (s === 'manual' && st.wasManual && st.mine)).map(([n]) => n).join(', ') || '-';
       return [
         'Scout shift summary',
         'Started ' + new Date(shift.startedAt).toLocaleString() + ' · rows ' + shift.startRow + '–' + Math.max(last, shift.startRow),
