@@ -18,8 +18,10 @@
     let recipeSha = store.get('scout:recipeSha') || '';
     const log = [];
     const problems = new Map();           // key -> message (sound plays once per new key)
-    let sessFails = 0;
+    let sessFails = 0, typing = false;
     let busy = false, busySince = 0, lastCheck = 0, lastError = '', dock = null, timer = null, settleTimer = null, posted = 0, last = 0;
+    // Counts survive closing the pane: they are kept with the saved shift.
+    if (shift) { posted = shift.posted || 0; last = shift.last || 0; }
 
     const save = () => { if (shift) store.set(key, shift); };
     const say = (text, kind = 'info') => {
@@ -172,7 +174,7 @@
         const fields = recipe.fields;
         const width = R.width(recipe);
         last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0]);
-        solved('excel'); lastError = ''; sessFails = 0;
+        solved('excel'); lastError = ''; sessFails = 0; typing = false;
         const start = shift.startRow;
         const texts = last >= start ? await sheet.readText(recipe.sheet, start, last, width) : [];
         const rows = texts.map((cells, i) => ({ row: start + i, cells }));
@@ -190,6 +192,7 @@
         for (const [n, st] of Object.entries(shift.rows)) if (st.status === 'sent' && Number(n) > last) await removed(Number(n), st);
         posted = 0;
         const t = now();
+        shift.last = last;
         for (const r of rows) {
           const v = R.view(r.cells, recipe);
           if (R.clean(v.headline) && R.clean(v.country)) posted++;   // a real event: half-filled rows (someone typing below) do not count
@@ -239,7 +242,15 @@
         if (q) { const d = await q.read('status/dock.json'); if (d.found) dock = d.data; }
         lastError = ''; sessFails = 0;
       } catch (e) {
-        lastError = e && e.message || String(e);
+        const msg = e && e.message || String(e);
+        // Someone is typing in a cell: Excel refuses add-in calls until the cell is left. Not a problem:
+        // wait quietly and try again in 10 seconds.
+        if (/cell[- ]?edit|edit mode|CellEditMode|editing mode/i.test(msg + ' ' + (e && e.code || ''))) {
+          typing = true;
+          clearTimeout(settleTimer); if (timer) settleTimer = setTimeout(check, 10000);
+          return;
+        }
+        lastError = msg;
         problem('excel', 'Check failed: ' + lastError + ' Retrying next minute.');
         // Excel's "session has expired" (Office error 5012): tell the page, so it can reload itself, and tell Dock.
         const lost = /session has expired|session.*invalid|InvalidOrTimedOutSession|5012/i.test(lastError);
@@ -248,7 +259,7 @@
         if (lost && onSessionLost) try { onSessionLost(sessFails); } catch { /* ignore */ }
       } finally {
         if (busySince === mine) { lastCheck = now(); busy = false; }
-        save();
+        shift.posted = posted; save();
         onChange();
       }
     }
@@ -273,7 +284,8 @@
     function summary() {
       if (!shift) return '';
       const c = counts();
-      const list = s => Object.entries(shift.rows).filter(([, st]) => st.status === s || (s === 'manual' && st.wasManual && st.mine)).map(([n]) => n).join(', ') || '-';
+      // Same rule as the counts: manual = rows Scout handed to you, plus your rows Scout did not send (done straight in the sheet).
+      const list = s => Object.entries(shift.rows).filter(([, st]) => st.status === s || (s === 'manual' && st.status === 'done' && st.mine)).map(([n]) => n).join(', ') || '-';
       return [
         'Scout shift summary',
         'Started ' + new Date(shift.startedAt).toLocaleString() + ' · rows ' + shift.startRow + '–' + Math.max(last, shift.startRow),
@@ -294,7 +306,7 @@
       counts, summary, check, refreshRecipe,
       start(startRow, me) {
         shift = { startRow, me, startedAt: now(), paused: false, rows: {} };
-        save(); say('Shift started at row ' + startRow + ' as ' + me + '.');
+        posted = 0; last = 0; save(); say('Shift started at row ' + startRow + ' as ' + me + '.');
         this.resume();
       },
       resume() {

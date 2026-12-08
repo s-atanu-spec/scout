@@ -121,6 +121,9 @@
         out[name] = clean(list.map(c => c.text).filter(Boolean).join(' '));
       }
     }
+    // A long headline next to a real link (an X post, a long monitor note) is not agency text: only "(dpa)" text, a
+    // DPA source, or a row without any link counts as agency text.
+    if (out.agencyText && !/\(dpa\)/i.test(out.agencyText) && !/\bdpa\b/i.test(String(out.source || '')) && (out.mainLinks || []).length) out.agencyText = '';
     return out;
   }
 
