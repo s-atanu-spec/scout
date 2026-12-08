@@ -1,5 +1,5 @@
 /*
- * Scribe 0.1 - core. Pastes drafts Atanu approved in Dock into the shift doc,
+ * Scribe 0.3 - core. Pastes drafts Atanu approved in Dock into the shift doc,
  * in the order he approved them, then leaves a "pasted" mark in the queue so
  * Dock moves the row to History and Scout writes "Yes" in the sheet.
  * The document adapter and the queue are passed in, so this runs in tests too.
@@ -19,6 +19,40 @@
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]));
     return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   };
+
+  /**
+   * What an uploader's comment means. In the shift docs (Oct–Nov 2026: 2,867 comments) uploaders write "Done" and its
+   * typos (dne, ne, dene, donew…), drafters write "Ready", a shift hands over with "Handover"; anything else is a
+   * question or note for the drafter. Names after @ are left out (no names leave the doc).
+   */
+  function markOf(text) {
+    const raw = String(text || '').replace(/\s+/g, ' ').trim();
+    const t = raw.toLowerCase().replace(/[^a-z0-9@ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    const w = t.split(' ')[0];
+    if (/^(ready|rdy|rerady|redy)$/.test(w)) return null;
+    if (/^(done|dne|ne|dene|dnme|dsne|ndone|donew|dobe|doen|uploaded|upload(ed)? done)$/.test(t) || /^(done|dne|uploaded)\b/.test(t)) return { state: 'done' };
+    const l = t.replace(/[^a-z]/g, '');
+    if (l.length <= 6 && l.includes('n') && (l.includes('d') || l.endsWith('ne'))) return { state: 'done' };     // dnr, edne, Do ne, Domne, dnw, dDone
+    if (/^[a-z]{2,4} ?\d{8} ?\d{3,6} ?[a-z]{2}$/.test(t)) return { state: 'done', note: raw };                    // the event's ID (SR-20261117-6472-DO)
+    if (/^(merged|extended? (the )?colou?r)/.test(t)) return { state: 'done', note: raw };
+    if (/^hand ?over/.test(t)) return { state: 'handover' };
+    if (/^(uploading|added to t)/.test(t)) return null;
+    const note = raw.replace(/@[\w.-]+( [A-Za-z][\w.-]*)?/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    return note ? { state: 'note', note } : null;
+  }
+  /** Which draft a comment sits on: the #row and title in or around the commented lines. */
+  function blockOf(c) {
+    const ps = c.paras || [], at = c.at || 0, n = c.count || 1;
+    const rowIn = i => { const m = /^#\s?(\d+)\b/.exec((ps[i] || '').trim()); return m ? m[1] : null; };
+    const isTitle = i => /^Title:/.test((ps[i] || '').trim());
+    let row = null, title = '';
+    for (let i = at; i < at + n && !row; i++) row = rowIn(i);
+    if (!row) for (let i = at + n; i < Math.min(ps.length, at + n + 2) && !row; i++) row = rowIn(i);    // comment on the label line
+    if (!row) for (let i = at - 1; i >= Math.max(0, at - 4); i--) { if (/^https?:/.test((ps[i] || '').trim())) break; row = rowIn(i); if (row) break; }
+    for (let i = Math.max(0, at - 4); i < Math.min(ps.length, at + n + 3); i++) if (isTitle(i)) { title = ps[i].replace(/^Title:\s*/, '').trim(); if (i >= at - 3) break; }
+    return { row, title };
+  }
 
   function createScribe({ doc, queue, now = () => Date.now(), onChange = () => {} }) {
     let running = false, shift = null, busy = false, lastCheck = 0, problem = '';
@@ -47,6 +81,40 @@
         if (r.error) { const c = await q.read('status/scribe.json'); beatSha = c.found ? c.sha : undefined; r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive'); }
         if (!r.error) beatSha = r.sha || beatSha;
       } catch { /* a missed heartbeat is harmless */ }
+    }
+
+    // The uploader's comments on the rows Scribe pasted → status/uploads.json for Dock (done, handover, or a question).
+    let lastMarks = '', marksAt = 0, marksSha = null;
+    async function watchUploads(force) {
+      if (!shift || !doc.comments || (!force && now() - marksAt < 60000)) return;
+      marksAt = now();
+      const list = await doc.comments();
+      if (!list) return;                                   // this Word cannot read comments
+      const info = await doc.pastedInfo();
+      const rows = {}, rank = { note: 1, handover: 2, done: 3 };
+      for (const c of list) {
+        const m = markOf(c.text); if (!m) continue;
+        const b = blockOf(c);
+        const mine = Object.entries(info).filter(([, x]) => x.shift === shift && ((b.row && String(x.row) === b.row) || (!b.row && b.title && x.title === b.title)));
+        const pick = mine.length > 1 && b.title ? mine.filter(([, x]) => x.title === b.title) : mine;
+        for (const [name, x] of (pick.length ? pick : mine)) {
+          const cur = rows[name];
+          if (!cur || rank[m.state] > rank[cur.state]) rows[name] = { row: x.row || null, state: m.state, note: m.note || '', at: new Date(now()).toISOString() };
+        }
+      }
+      const key = JSON.stringify(Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort());
+      if (key === lastMarks) return;
+      const q = queue(); if (!q) return;
+      if (marksSha === null) { const r = await q.read('status/uploads.json'); marksSha = r.found ? r.sha : undefined; }
+      const data = { v: 1, shift, at: new Date(now()).toISOString(), rows };
+      let r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks');
+      if (r.error) { const c = await q.read('status/uploads.json'); marksSha = c.found ? c.sha : undefined; r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks'); }
+      if (!r.error) {
+        marksSha = r.sha || marksSha; lastMarks = key;
+        const n = Object.values(rows), d = n.filter(x => x.state === 'done').length, a = n.filter(x => x.state === 'note').length;
+        say('Uploader: ' + d + ' uploaded' + (a ? ', ' + a + ' question' + (a > 1 ? 's' : '') + ' for you' : '') + '.', a ? 'problem' : 'info');
+      }
+      return rows;
     }
 
     async function check() {
@@ -92,11 +160,12 @@
       } finally {
         busy = false; lastCheck = now(); onChange();
         beat(false);
+        watchUploads(false).catch(() => {});
       }
     }
 
     return {
-      shifts, check, clean,
+      shifts, check, clean, watchUploads,
       start(id) { setTimeout(() => beat(true), 0); shift = id; running = true; say('Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
       stop() { running = false; setTimeout(() => beat(true), 0); say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
       end() { setTimeout(() => beat(true), 0); running = false; const was = shift; shift = null; waiting = 0; problem = ''; log.length = 0; if (was) say('Shift of ' + shiftLabel(was) + ' ended. Pick the next shift when it starts.'); onChange(); },
@@ -105,7 +174,7 @@
     };
   }
 
-  const api = { createScribe, clean, shiftLabel };
+  const api = { createScribe, clean, shiftLabel, markOf, blockOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ScribeCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

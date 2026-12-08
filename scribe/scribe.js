@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.3.1';
+  const VERSION = '0.4.0';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,6 +33,36 @@ const armed = (btn, text) => {
     name() { const u = Office.context.document.url || ''; return decodeURIComponent(u.split('/').pop().split('?')[0] || 'this document'); },
     async pastedNames() { return Object.keys(settings().get('scribe:pasted') || {}); },
     async pastedInfo() { return settings().get('scribe:pasted') || {}; },
+    /**
+     * Every comment with the lines around it (WordApi 1.4: Word on the web and current Word). Only the text is read;
+     * authors stay in Word. Returns null when this Word cannot read comments.
+     */
+    async comments() {
+      if (!Office.context.requirements.isSetSupported('WordApi', '1.4')) return null;
+      return Word.run(async ctx => {
+        const cs = ctx.document.body.getComments();
+        cs.load('items/content');
+        await ctx.sync();
+        const got = cs.items.map(c => {
+          const ps = c.getRange().paragraphs; ps.load('items/text');
+          const first = ps.getFirst(), last = ps.getLast();
+          const before = [], after = [];
+          let p = first; for (let i = 0; i < 4; i++) { p = p.getPreviousOrNullObject(); p.load('text'); before.unshift(p); }
+          p = last; for (let i = 0; i < 2; i++) { p = p.getNextOrNullObject(); p.load('text'); after.push(p); }
+          c.replies.load('items/content');
+          return { c, ps, before, after };
+        });
+        await ctx.sync();
+        const out = [];
+        for (const g of got) {
+          const b = g.before.map(x => x.isNullObject ? '' : x.text), mid = g.ps.items.map(x => x.text), a = g.after.map(x => x.isNullObject ? '' : x.text);
+          const ctxt = { paras: [...b, ...mid, ...a], at: b.length, count: Math.max(1, mid.length) };
+          out.push({ text: g.c.content, ...ctxt });
+          for (const r of (g.c.replies && g.c.replies.items) || []) out.push({ text: r.content, ...ctxt });
+        }
+        return out;
+      });
+    },
     async remember(name, info) {
       const all = settings().get('scribe:pasted') || {}; all[name] = info; settings().set('scribe:pasted', all);
       await new Promise(res => settings().saveAsync(() => res()));
