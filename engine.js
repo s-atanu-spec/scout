@@ -93,6 +93,23 @@
       say('Row ' + n + ' was removed from the sheet: told Dock.', 'info');
     }
 
+    /**
+     * A row already sent that turns red (not required) or yellow (on hold / handover), or loses its colour again.
+     * Dock takes a red row off the queue and marks a yellow one on hold.
+     */
+    async function watchColour(n, st, v) {
+      const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || []));
+      if (!cs.length) return;
+      const now1 = cs.includes('red') ? 'red' : cs.includes('yellow') ? 'yellow' : 'none';
+      if (st.colour === undefined) { st.colour = now1; if (now1 === 'none') return; }
+      else if (st.colour === now1) return;
+      const q = queue(); if (!q) return;
+      const r = await q.create('notices/' + book + '/' + n + '-colour-' + now() + '.json', { v: 1, row: n, kind: 'colour', colour: now1, at: new Date(now()).toISOString() }, 'Scout: row ' + n + ' is ' + now1 + ' in the sheet');
+      if (r.error) return;
+      st.colour = now1;
+      say('Row ' + n + (now1 === 'red' ? ' turned red (not required): told Dock.' : now1 === 'yellow' ? ' turned yellow (on hold): told Dock.' : ' lost its colour: told Dock.'), 'info');
+    }
+
     /** Tell Dock about a row you draft yourself: an update, or a row with AFP/DPA. */
     async function notice(n, st, v) {
       const q = queue(); if (!q || st.noticed) return;
@@ -186,7 +203,7 @@
         const colourCols = Object.values(fields).filter(f => f.read === 'colour').flatMap(f => f.cols.map(R.colIndex));
         await sheet.readDetails(recipe.sheet, open, linkCols, colourCols);
         const sentRows = rows.filter(r => (shift.rows[r.row] || {}).status === 'sent');
-        await sheet.readDetails(recipe.sheet, sentRows, linkCols, []);
+        await sheet.readDetails(recipe.sheet, sentRows, linkCols, colourCols);   // colours too: a sent row can turn red or yellow
 
         // Rows we sent that are now below the last filled row were deleted from the sheet.
         for (const [n, st] of Object.entries(shift.rows)) if (st.status === 'sent' && Number(n) > last) await removed(Number(n), st);
@@ -201,7 +218,7 @@
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
           if (st.status === 'sent' && !R.clean(v.headline)) { await removed(r.row, st); continue; } // row emptied in the sheet
           if (st.status === 'sent' && st.reason === 'Already in the queue' && !st.verified) { await send(r.row, st, v); continue; } // older Scout: check that copy once
-          if (st.status === 'sent') { await watchLinks(r.row, st, v); continue; } // ours: only watch for new links
+          if (st.status === 'sent') { await watchColour(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
           st.reason = outcome.reason;

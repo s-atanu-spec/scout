@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.4.0';
+  const VERSION = '0.4.1';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -63,6 +63,23 @@ const armed = (btn, text) => {
         return out;
       });
     },
+    /** Highlight colour of each draft's #row, Title and Description lines (yellow = on hold / handover, red = not required). */
+    async highlights() {
+      return Word.run(async ctx => {
+        const ps = ctx.document.body.paragraphs; ps.load('items/text,items/font/highlightColor');
+        await ctx.sync();
+        const out = []; let cur = null;
+        for (const p of ps.items) {
+          const t = (p.text || '').trim(), h = p.font.highlightColor || '';
+          const m = /^#\s?(\d+)\b/.exec(t);
+          if (m) { cur = { row: m[1], title: '', colours: [h] }; out.push(cur); continue; }
+          if (!cur) continue;
+          if (/^(Previous |Updated? )?Title:/i.test(t)) { cur.title = cur.title || t.replace(/^.*?Title:\s*/i, ''); cur.colours.push(h); }
+          else if (/^Description:/.test(t)) cur.colours.push(h);
+        }
+        return out.map(x => ({ row: x.row, title: x.title, colour: ScribeCore.colourOf(x.colours) }));
+      });
+    },
     async remember(name, info) {
       const all = settings().get('scribe:pasted') || {}; all[name] = info; settings().set('scribe:pasted', all);
       await new Promise(res => settings().saveAsync(() => res()));
@@ -74,7 +91,7 @@ const armed = (btn, text) => {
      */
     async append(text) {
       const lines = text.split('\n').map(l => l.trim());
-      const label = lines[0] && !/^(#\d|Title:|Description:|https?:)/.test(lines[0]) ? lines[0] : '';
+      const label = lines[0] && !/^(#\d|Title:|Description:|https?:|Update No:|Previous Title:)/.test(lines[0]) ? lines[0] : '';
       const row = lines.find(l => /^#\d+/.test(l)) || '';
       const title = (lines.find(l => /^Title:/.test(l)) || '').replace(/^Title:\s*/, '');
       const desc = (lines.find(l => /^Description:/.test(l)) || '').replace(/^Description:\s*/, '');
@@ -95,6 +112,15 @@ const armed = (btn, text) => {
         if (!last.isNullObject && last.text.trim()) para('');
         if (label) { const p = para(label); p.font.bold = true; p.font.highlightColor = '#FF0000'; }
         if (row) { const p = para(row); p.font.bold = true; }
+        const upd = lines.filter(l => /^(Update No|Previous Title|Updated? Title):/.test(l));
+        if (upd.length) {
+          // House update format: no blank lines.
+          for (const l of upd) { const m = /^([^:]+:)\s*(.*)$/.exec(l); labelled(m[1], m[2]); }
+          labelled('Description:', desc);
+          for (const url of links) { const p = para(url); try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
+          await ctx.sync();
+          return;
+        }
         labelled('Title:', title);
         para('');
         labelled('Description:', desc);

@@ -41,6 +41,13 @@
     const note = raw.replace(/@[\w.-]+( [A-Za-z][\w.-]*)?/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
     return note ? { state: 'note', note } : null;
   }
+  /** Word's highlight on a draft's lines: red wins over yellow; nothing else counts. */
+  function colourOf(list) {
+    const k = (list || []).map(h => String(h || '').toLowerCase());
+    if (k.some(h => /^(red|#ff0000|darkred|#800000)$/.test(h))) return 'red';
+    if (k.some(h => /^(yellow|#ffff00|darkyellow|#808000)$/.test(h))) return 'yellow';
+    return '';
+  }
   /** Which draft a comment sits on: the #row and title in or around the commented lines. */
   function blockOf(c) {
     const ps = c.paras || [], at = c.at || 0, n = c.count || 1;
@@ -91,7 +98,7 @@
       const list = await doc.comments();
       if (!list) return;                                   // this Word cannot read comments
       const info = await doc.pastedInfo();
-      const rows = {}, rank = { note: 1, handover: 2, done: 3 };
+      const rows = {}, rank = { note: 1, handover: 2, hold: 3, done: 4, notneeded: 5 };   // red means not uploaded, even with a "done" comment (dealt with)
       for (const c of list) {
         const m = markOf(c.text); if (!m) continue;
         const b = blockOf(c);
@@ -99,7 +106,22 @@
         const pick = mine.length > 1 && b.title ? mine.filter(([, x]) => x.title === b.title) : mine;
         for (const [name, x] of (pick.length ? pick : mine)) {
           const cur = rows[name];
-          if (!cur || rank[m.state] > rank[cur.state]) rows[name] = { row: x.row || null, state: m.state, note: m.note || '', at: new Date(now()).toISOString() };
+          if (!cur || rank[m.state] > rank[cur.state]) rows[name] = { row: x.row || null, state: m.state, note: (m.state === 'note' ? m.note : (cur && cur.note) || m.note) || '', at: new Date(now()).toISOString() };
+          else if (m.state === 'note' && !cur.note) cur.note = m.note;
+        }
+      }
+      // Highlight colours set by the uploader: yellow = on hold / handover, red = not required.
+      if (doc.highlights) {
+        const hs = await doc.highlights().catch(() => []);
+        for (const h of hs || []) {
+          if (!h.colour) continue;
+          const st = h.colour === 'red' ? 'notneeded' : 'hold';
+          const mine = Object.entries(info).filter(([, x]) => x.shift === shift && String(x.row) === h.row);
+          const pick = mine.length > 1 && h.title ? mine.filter(([, x]) => x.title === h.title) : mine;
+          for (const [name, x] of (pick.length ? pick : mine)) {
+            const cur = rows[name];
+            if (!cur || rank[st] > rank[cur.state]) rows[name] = { row: x.row || null, state: st, note: (cur && cur.note) || '', at: new Date(now()).toISOString() };
+          }
         }
       }
       const key = JSON.stringify(Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort());
@@ -111,8 +133,8 @@
       if (r.error) { const c = await q.read('status/uploads.json'); marksSha = c.found ? c.sha : undefined; r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks'); }
       if (!r.error) {
         marksSha = r.sha || marksSha; lastMarks = key;
-        const n = Object.values(rows), d = n.filter(x => x.state === 'done').length, a = n.filter(x => x.state === 'note').length;
-        say('Uploader: ' + d + ' uploaded' + (a ? ', ' + a + ' question' + (a > 1 ? 's' : '') + ' for you' : '') + '.', a ? 'problem' : 'info');
+        const n = Object.values(rows), c = s => n.filter(x => x.state === s).length, a = c('note');
+        say('Uploader: ' + c('done') + ' uploaded' + (c('hold') ? ', ' + c('hold') + ' on hold' : '') + (c('notneeded') ? ', ' + c('notneeded') + ' not required' : '') + (a ? ', ' + a + ' question' + (a > 1 ? 's' : '') + ' for you' : '') + '.', a ? 'problem' : 'info');
       }
       return rows;
     }
@@ -137,7 +159,7 @@
           const text = clean(d.block);
           if (!text) { say('Skipped an empty draft (' + name + ').', 'problem'); continue; }
           await doc.append(text);                       // 1. into the document
-          await doc.remember(name, { row: d.row, label: d.label, title: (text.match(/^Title:\s*(.*)$/m) || [])[1] || '', at: now(), shift }); // 2. remembered inside the doc
+          await doc.remember(name, { row: d.row, label: d.label, title: (text.match(/^(?:Title|Previous Title):\s*(.*)$/m) || [])[1] || '', at: now(), shift }); // 2. remembered inside the doc
           const m = await q.create('pasted/' + shift + '/' + name, { v: 1, row: d.row || null, book: d.book || null, label: d.label || 'Normal', pastedAt: new Date(now()).toISOString(), doc: doc.name() }, 'Scribe: pasted row ' + (d.row || 'manual'));
           if (m.error) say('Pasted row ' + (d.row || '') + ', but the queue mark failed (' + m.error + '). It will be marked on the next check.', 'problem');
           else say('Pasted row ' + (d.row || 'manual') + (d.label && !/^normal$/i.test(d.label) ? ' (' + d.label + ')' : '') + '.', 'pasted');
@@ -174,7 +196,7 @@
     };
   }
 
-  const api = { createScribe, clean, shiftLabel, markOf, blockOf };
+  const api = { createScribe, clean, shiftLabel, markOf, blockOf, colourOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ScribeCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
