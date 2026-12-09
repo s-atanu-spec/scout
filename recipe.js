@@ -158,7 +158,16 @@
    * result: notready | claim | mine | manual | skip | wait | others | done
    */
   function evaluate(v, recipe, me) {
-    if (!isReady(v, recipe)) return { result: 'notready', reason: 'Waiting for details', rule: -1 };
+    if (!isReady(v, recipe)) {
+      const r = recipe.ready, has = f => { const x = v[f]; return Array.isArray(x) ? x.length > 0 : !!clean(x); };
+      const miss = r.filled.filter(f => !has(f) && !(r.orText && r.orText.field === f && has(r.orText.or))).join(', ') || 'a link';
+      // Someone already took it by hand (row 596: drafted by hand while a cell was still empty): not "waiting" any more.
+      if (clean(v.drafter)) {
+        if (lower(v.drafter) !== lower(me)) return { result: 'others', reason: 'Taken by someone else', rule: -1 };
+        return lower(v.done) === 'yes' ? { result: 'done', reason: 'Yours, finished by hand', rule: -1 } : { result: 'manual', reason: 'Yours by hand (empty: ' + miss + ')', rule: -1 };
+      }
+      return { result: 'notready', reason: 'Waiting for: ' + miss, rule: -1 };
+    }
     for (const [i, rule] of recipe.rules.entries()) {
       if (rule.on === false) continue;
       if (test(rule, v, me)) return { result: rule.result, reason: rule.note || describe(rule), rule: i };
