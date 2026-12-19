@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '1.1.3';
+  const VERSION = '1.1.4';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -268,7 +268,7 @@
       ${r.rules.map(ruleHtml).join('')}<button class="add" data-act="rule-add">+ Add rule</button>`;
     const sendable = names.filter(f => !NAME_FIELDS.includes(f) && r.fields[f].read !== 'colour');
     const claimBody = `<p class="small">Writes your name in <b>${esc(r.fields.drafter.cols[0])}</b> (the Drafter field), reads it back, then sends:</p>
-      <div class="chips">${sendable.map(f => `<button class="chip" data-act="send" data-v="${esc(f)}" aria-pressed="${r.claim.send.includes(f)}">${esc(r.fields[f].label || f)}</button>`).join('')}</div>
+      <div class="sendgrid">${sendable.map(f => `<button class="sendopt" data-act="send" data-v="${esc(f)}" aria-pressed="${r.claim.send.includes(f)}" title="${r.claim.send.includes(f) ? 'Sent to Dock · click to stop sending' : 'Not sent · click to send'}"><span class="tick" aria-hidden="true">${r.claim.send.includes(f) ? '✓' : ''}</span>${esc(r.fields[f].label || f)}</button>`).join('')}</div>
       <p class="small muted">The row number is always sent. Names are never sent.</p>`;
     const alertHtml = (a, i) => `<div class="rule"><div class="row small"><b>Alert</b> when result is
         <select data-bind="alerts.${i}.result" aria-label="Alert ${i + 1} result">${['manual', 'claim', 'wait'].map(k => opt(k, a.result, R.RESULTS[k])).join('')}</select> and

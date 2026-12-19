@@ -146,3 +146,10 @@ textarea.summary { width: 100%; font: 12px/1.5 "Cascadia Mono", Consolas, monosp
 /* filter tabs: one line each, whatever the pane width */
 .chips { flex-wrap: nowrap; }
 .chips .chip { white-space: nowrap; flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; }
+/* On claim: the fields sent to Dock, as tidy tick boxes in two columns */
+.sendgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.sendopt { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sendopt:hover { border-color: var(--brand-ink); }
+.sendopt .tick { flex: none; width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--line); display: grid; place-items: center; font-size: 11px; line-height: 1; }
+.sendopt[aria-pressed="true"] { color: var(--brand-ink); border-color: var(--brand-ink); background: var(--soft); }
+.sendopt[aria-pressed="true"] .tick { background: var(--brand-ink); border-color: var(--brand-ink); color: #fff; }
