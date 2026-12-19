@@ -245,7 +245,7 @@
     for (const f of (r.claim && r.claim.send) || []) if (!r.fields[f]) errs.push('Send list uses unknown field "' + f + '".');
     if (['analyst', 'drafter'].some(f => ((r.claim && r.claim.send) || []).includes(f))) errs.push('People\'s names are never sent.');
     const every = Number(r.session && r.session.everyMinutes);
-    if (!(every >= 1 && every <= 30)) errs.push('Check interval must be 1 to 30 minutes.');
+    if (!(every >= 0.5 && every <= 30)) errs.push('Check interval must be 0.5 to 30 minutes.');
     return errs;
   }
 

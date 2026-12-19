@@ -252,7 +252,7 @@
         clearTimeout(settleTimer);
         const lefts = Object.values(shift.rows).filter(x => x.status === 'settling')
           .map(x => x.firstSeen + (Number(recipe.ready.settleMinutes) || 0) * 60000 - now());
-        const every = Math.max(1, Number(recipe.session.everyMinutes) || 1) * 60000;
+        const every = Math.max(0.5, Number(recipe.session.everyMinutes) || 1) * 60000;
         if (lefts.length && timer) { const soon = Math.max(1000, Math.min(...lefts) + 1500); if (soon < every) settleTimer = setTimeout(check, soon); }
         // Dock's heartbeat: the time Dock last picked something up.
         const q = queue();
@@ -328,7 +328,7 @@
       },
       resume() {
         clearInterval(timer);
-        const every = Math.max(1, Number(recipe.session.everyMinutes) || 1) * 60000;
+        const every = Math.max(0.5, Number(recipe.session.everyMinutes) || 1) * 60000;
         timer = setInterval(check, every);
         check();
       },

@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '1.1.2';
+  const VERSION = '1.1.3';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -274,7 +274,7 @@
         <select data-bind="alerts.${i}.result" aria-label="Alert ${i + 1} result">${['manual', 'claim', 'wait'].map(k => opt(k, a.result, R.RESULTS[k])).join('')}</select> and
         <select data-bind="alerts.${i}.field" aria-label="Alert ${i + 1} field">${names.map(f => opt(f, a.field, r.fields[f].label || f)).join('')}</select> is any of</div>
         <div class="row"><input class="grow" data-bind="alerts.${i}.values" data-kind="list" value="${esc(a.values.join(', '))}" aria-label="Alert ${i + 1} values"><button class="icon" data-act="alert-del" data-v="${i}" aria-label="Delete alert">×</button></div></div>`;
-    const sessionBody = `<label class="row">Check every <input style="width:56px" type="number" min="1" max="30" data-bind="session.everyMinutes" data-kind="num" value="${esc(r.session.everyMinutes)}"> min</label>
+    const sessionBody = `<label class="row">Check every <input style="width:56px" type="number" min="0.5" max="30" step="0.5" data-bind="session.everyMinutes" data-kind="num" value="${esc(r.session.everyMinutes)}"> min</label>
       <label class="row"><input type="checkbox" data-bind="session.sound" data-kind="bool"${r.session.sound !== false ? ' checked' : ''}> Sound when something fails</label>
       <label class="field">Worksheet name<input data-bind="sheet" value="${esc(r.sheet)}"></label>
       ${(r.alerts || []).map(alertHtml).join('')}<button class="add" data-act="alert-add">+ Add alert</button>
