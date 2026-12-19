@@ -340,7 +340,12 @@
         shift = null; say('Shift ended.'); onChange();
         return text;
       },
-      setRecipe(r, sha) { recipe = r; recipeSha = sha; store.set('scout:recipe', r); store.set('scout:recipeSha', sha); },
+      setRecipe(r, sha) {
+        const before = Number(recipe.session.everyMinutes);
+        recipe = r; recipeSha = sha; store.set('scout:recipe', r); store.set('scout:recipeSha', sha);
+        // A new check interval takes effect at once, without stopping the shift.
+        if (timer && Number(r.session.everyMinutes) !== before) { clearInterval(timer); timer = setInterval(check, Math.max(0.5, Number(r.session.everyMinutes) || 1) * 60000); }
+      },
       stopTimer() { clearInterval(timer); timer = null; clearTimeout(settleTimer); },
     };
   }
