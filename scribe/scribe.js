@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.4.1';
+  const VERSION = '0.4.2';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -87,15 +87,18 @@ const armed = (btn, text) => {
     /**
      * Paste one draft in the shift doc's own format:
      * label (bold, red highlight) · #row (bold) · "Title:" bold + title · blank line ·
-     * "Description:" bold + text · links right under it · one blank line before the next draft.
+     * "Description:" bold + text · "DPA" and/or links right under it · "Location:" and "WKT:" only when the draft
+     * has them (each after a blank line; none in the update format) · one blank line before the next draft.
      */
     async append(text) {
       const lines = text.split('\n').map(l => l.trim());
-      const label = lines[0] && !/^(#\d|Title:|Description:|https?:|Update No:|Previous Title:)/.test(lines[0]) ? lines[0] : '';
+      const label = lines[0] && !/^(#\d|Title:|Description:|https?:|Update No:|Previous Title:|DPA$|Location:|WKT:)/.test(lines[0]) ? lines[0] : '';
       const row = lines.find(l => /^#\d+/.test(l)) || '';
       const title = (lines.find(l => /^Title:/.test(l)) || '').replace(/^Title:\s*/, '');
       const desc = (lines.find(l => /^Description:/.test(l)) || '').replace(/^Description:\s*/, '');
-      const links = lines.filter(l => /^https?:\/\/\S+$/.test(l));
+      const links = lines.filter(l => /^https?:\/\/\S+$/.test(l) || l === 'DPA');
+      const extra = k => (lines.find(l => l.startsWith(k + ':')) || '').slice(k.length + 1).trim();
+      const location = extra('Location'), wkt = extra('WKT');
       await Word.run(async ctx => {
         const body = ctx.document.body;
         const last = body.paragraphs.getLastOrNullObject();
@@ -117,7 +120,9 @@ const armed = (btn, text) => {
           // House update format: no blank lines.
           for (const l of upd) { const m = /^([^:]+:)\s*(.*)$/.exec(l); labelled(m[1], m[2]); }
           labelled('Description:', desc);
-          for (const url of links) { const p = para(url); try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
+          for (const url of links) { const p = para(url); if (/^https?:/.test(url)) try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
+          if (location) labelled('Location:', location);
+          if (wkt) labelled('WKT:', wkt);
           await ctx.sync();
           return;
         }
@@ -126,8 +131,10 @@ const armed = (btn, text) => {
         labelled('Description:', desc);
         for (const url of links) {
           const p = para(url);
-          try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ }
+          if (/^https?:/.test(url)) try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ }
         }
+        if (location) { para(''); labelled('Location:', location); }
+        if (wkt) { para(''); labelled('WKT:', wkt); }
         await ctx.sync();
       });
     },
