@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.4.3';
+  const VERSION = '0.4.4';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,13 +86,13 @@ const armed = (btn, text) => {
     },
     /**
      * Paste one draft in the shift doc's own format:
-     * label (bold, red highlight) · #row (bold) · "Title:" bold + title · blank line ·
+     * label (bold, red highlight) · #row (bold) · TASK (future events) · "Title:" bold + title · blank line ·
      * "Description:" bold + text · "DPA" and/or links right under it · "Location:" and "WKT:" only when the draft
      * has them (each after a blank line; none in the update format) · one blank line before the next draft.
      */
     async append(text) {
       const lines = text.split('\n').map(l => l.trim());
-      const label = lines[0] && !/^(#\d|Title:|Description:|https?:|Update No:|Previous Title:|DPA$|Location:|WKT:)/.test(lines[0]) ? lines[0] : '';
+      const label = lines[0] && !/^(#\d|TASK$|Title:|Description:|https?:|Update No:|Previous Title:|DPA$|Location:|WKT:)/.test(lines[0]) ? lines[0] : '';
       const row = lines.find(l => /^#\d+/.test(l)) || '';
       const title = (lines.find(l => /^Title:/.test(l)) || '').replace(/^Title:\s*/, '');
       // The description may run over several lines: everything up to the links, Location, WKT or another field.
@@ -121,6 +121,7 @@ const armed = (btn, text) => {
         if (!last.isNullObject && last.text.trim()) para('');
         if (label) { const p = para(label); p.font.bold = true; p.font.highlightColor = '#FF0000'; }
         if (row) { const p = para(row); p.font.bold = true; }
+        if (lines.includes('TASK')) { const p = para('TASK'); p.font.bold = true; }   // future event (purple row)
         const upd = lines.filter(l => /^(Update No|Previous Title|Updated? Title):/.test(l));
         if (upd.length) {
           // House update format: no blank lines.

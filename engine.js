@@ -100,14 +100,14 @@
     async function watchColour(n, st, v) {
       const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || []));
       if (!cs.length) return;
-      const now1 = cs.includes('red') ? 'red' : cs.includes('yellow') ? 'yellow' : 'none';
+      const now1 = cs.includes('red') ? 'red' : cs.includes('yellow') ? 'yellow' : R.isPurple(v, recipe) ? 'purple' : 'none';
       if (st.colour === undefined) { st.colour = now1; if (now1 === 'none') return; }
       else if (st.colour === now1) return;
       const q = queue(); if (!q) return;
       const r = await q.create('notices/' + book + '/' + n + '-colour-' + now() + '.json', { v: 1, row: n, kind: 'colour', colour: now1, at: new Date(now()).toISOString() }, 'Scout: row ' + n + ' is ' + now1 + ' in the sheet');
       if (r.error) return;
       st.colour = now1;
-      say('Row ' + n + (now1 === 'red' ? ' turned red (not required): told Dock.' : now1 === 'yellow' ? ' turned yellow (on hold): told Dock.' : ' lost its colour: told Dock.'), 'info');
+      say('Row ' + n + (now1 === 'red' ? ' turned red (not required): told Dock.' : now1 === 'yellow' ? ' turned yellow (on hold): told Dock.' : now1 === 'purple' ? ' is purple (future event, TASK): told Dock.' : ' lost its colour: told Dock.'), 'info');
     }
 
     /** Tell Dock about a row you draft yourself: an update, or a row with AFP/DPA. */

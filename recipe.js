@@ -81,7 +81,16 @@
     if (r > 240 && g > 240 && b > 240) return 'none';
     if (r >= 180 && g <= 90 && b <= 90) return 'red';
     if (r >= 200 && g >= 190 && b <= 120) return 'yellow';
+    // Purple comes in many shades: a future event (the draft gets a TASK line).
+    const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    if (d >= 60 && max !== g) { const h = ((max === r ? (g - b) / d : (r - g) / d + 4) * 60 + 360) % 360; if (h >= 265 && h < 330) return 'purple'; }
     return 'other';
+  }
+
+  /** The whole row is purple: every colour column is. */
+  function isPurple(v, recipe) {
+    const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || []));
+    return cs.length > 0 && cs.every(c => c === 'purple');
   }
 
   const urlsIn = text => String(text ?? '').match(/https?:\/\/[^\s"'<>]+/gi) || [];
@@ -186,6 +195,7 @@
   function packet(v, row, recipe, extra = {}) {
     const data = { row };
     for (const f of recipe.claim.send) data[f] = v[f];
+    if (isPurple(v, recipe)) data.task = true;
     return { v: 1, ...data, recipe: recipe.slug + '@' + recipe.version, ...extra };
   }
 
@@ -249,7 +259,7 @@
     return errs;
   }
 
-  const api = { DEFAULT_RECIPE, TESTS, RESULTS, NO_VALUES, AFP_HOSTS, clean, colIndex, colLetter, colourKind, urlsIn,
+  const api = { DEFAULT_RECIPE, TESTS, RESULTS, NO_VALUES, AFP_HOSTS, clean, colIndex, colLetter, colourKind, isPurple, urlsIn,
     hostIn, width, view, isReady, test, evaluate, describe, packet, wantsAlert, validate, migrate };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ScoutRecipe = api;
