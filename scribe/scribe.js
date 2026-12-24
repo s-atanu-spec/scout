@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.4.2';
+  const VERSION = '0.4.3';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -95,7 +95,13 @@ const armed = (btn, text) => {
       const label = lines[0] && !/^(#\d|Title:|Description:|https?:|Update No:|Previous Title:|DPA$|Location:|WKT:)/.test(lines[0]) ? lines[0] : '';
       const row = lines.find(l => /^#\d+/.test(l)) || '';
       const title = (lines.find(l => /^Title:/.test(l)) || '').replace(/^Title:\s*/, '');
-      const desc = (lines.find(l => /^Description:/.test(l)) || '').replace(/^Description:\s*/, '');
+      // The description may run over several lines: everything up to the links, Location, WKT or another field.
+      const d0 = lines.findIndex(l => /^Description:/.test(l));
+      let d1 = d0 + 1;
+      while (d0 >= 0 && d1 < lines.length && !/^(https?:\/\/|DPA$|Location:|WKT:|Title:|Update No:|Previous Title:|Updated? Title:|#\d+$)/.test(lines[d1])) d1++;
+      while (d1 > d0 + 1 && !lines[d1 - 1]) d1--;
+      const desc = d0 < 0 ? '' : lines[d0].replace(/^Description:\s*/, '');
+      const more = d0 < 0 ? [] : lines.slice(d0 + 1, d1);
       const links = lines.filter(l => /^https?:\/\/\S+$/.test(l) || l === 'DPA');
       const extra = k => (lines.find(l => l.startsWith(k + ':')) || '').slice(k.length + 1).trim();
       const location = extra('Location'), wkt = extra('WKT');
@@ -120,6 +126,7 @@ const armed = (btn, text) => {
           // House update format: no blank lines.
           for (const l of upd) { const m = /^([^:]+:)\s*(.*)$/.exec(l); labelled(m[1], m[2]); }
           labelled('Description:', desc);
+          for (const l of more) para(l);
           for (const url of links) { const p = para(url); if (/^https?:/.test(url)) try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
           if (location) labelled('Location:', location);
           if (wkt) labelled('WKT:', wkt);
@@ -129,6 +136,7 @@ const armed = (btn, text) => {
         labelled('Title:', title);
         para('');
         labelled('Description:', desc);
+        for (const l of more) para(l);
         for (const url of links) {
           const p = para(url);
           if (/^https?:/.test(url)) try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ }
