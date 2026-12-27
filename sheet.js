@@ -27,7 +27,10 @@ function fullLink(h, text) {
 }
 
 /** Last row whose headline column has text (labels typed alone in other columns do not count). */
-    async function lastRow(sheetName, headlineCol) {
+    // Excel on the web answers with at most 5 MB. A stray value or fill far below makes the sheet look a million rows long, so the
+    // column is read in blocks from your start row, and a block with no headline at all is the end.
+    async function lastRow(sheetName, headlineCol, from) {
+      const BLOCK = 500;
       return run(async ctx => {
         const ws = ctx.workbook.worksheets.getItem(sheetName);
         const used = ws.getUsedRangeOrNullObject(true);
@@ -35,17 +38,26 @@ function fullLink(h, text) {
         await ctx.sync();
         if (used.isNullObject) return 1;
         const end = used.rowIndex + used.rowCount;
-        const col = ws.getRange(headlineCol + '1:' + headlineCol + end);
-        col.load('values');
-        await ctx.sync();
-        for (let i = col.values.length - 1; i >= 0; i--) if (String(col.values[i][0]).trim()) return i + 1;
-        return 1;
+        let a = Math.max(1, Math.min(Number(from) || 1, end) - 50);   // a little above the start: an empty new shift still finds the last row
+        let last = Math.max(1, a - 1);
+        for (; a <= end; a += BLOCK) {
+          const col = ws.getRange(headlineCol + a + ':' + headlineCol + Math.min(end, a + BLOCK - 1));
+          col.load('values');
+          await ctx.sync();
+          let hit = 0;
+          for (let k = col.values.length - 1; k >= 0 && !hit; k--) if (String(col.values[k][0]).trim()) hit = a + k;
+          if (!hit) break;
+          last = hit;
+        }
+        return last;
       });
     }
 
     /** Display text of rows start..end, columns A..(width). Returns array of arrays of { text }. */
     async function readText(sheetName, start, end, width) {
       if (end < start) return [];
+      // 100 rows at a time: long agency texts add up.
+      if (end - start >= 100) { const out = []; for (let a = start; a <= end; a += 100) out.push(...await readText(sheetName, a, Math.min(end, a + 99), width)); return out; }
       return run(async ctx => {
         const ws = ctx.workbook.worksheets.getItem(sheetName);
         const range = ws.getRangeByIndexes(start - 1, 0, end - start + 1, width);
@@ -61,6 +73,7 @@ function fullLink(h, text) {
      */
     async function readDetails(sheetName, rows, linkCols, colourCols) {
       if (!rows.length) return;
+      if (rows.length > 60) { for (let a = 0; a < rows.length; a += 60) await readDetails(sheetName, rows.slice(a, a + 60), linkCols, colourCols); return; }
       return run(async ctx => {
         const ws = ctx.workbook.worksheets.getItem(sheetName);
         const jobs = [];

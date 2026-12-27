@@ -223,7 +223,7 @@
         await refreshRecipe();
         const fields = recipe.fields;
         const width = R.width(recipe);
-        last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0]);
+        last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0], shift.startRow);
         solved('excel'); lastError = ''; sessFails = 0; typing = false;
         const start = shift.startRow;
         const texts = last >= start ? await sheet.readText(recipe.sheet, start, last, width) : [];
