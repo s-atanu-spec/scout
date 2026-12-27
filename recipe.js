@@ -83,7 +83,7 @@
     if (r >= 200 && g >= 190 && b <= 120) return 'yellow';
     // Purple comes in many shades: a future event (the draft gets a TASK line).
     const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
-    if (d >= 60 && max !== g) { const h = ((max === r ? (g - b) / d : (r - g) / d + 4) * 60 + 360) % 360; if (h >= 265 && h < 330) return 'purple'; }
+    if (d >= 60 && max !== g) { const h = ((max === r ? (g - b) / d : (r - g) / d + 4) * 60 + 360) % 360; if (h >= 265 && h < 330) return 'purple'; if (max === b && h >= 185 && h < 240) return 'blue'; }   // blue: the first row of a new shift
     return 'other';
   }
 

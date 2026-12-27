@@ -223,7 +223,7 @@
       x[3] = (me('drafter') ? 1 : 0) + (me('analyst') ? 2 : 0);
       const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || [])).filter(Boolean);
       const known = r.cells.some(c => c && c.fill !== undefined);
-      if (known && cs.length) x[2] = cs.every(c => c === 'red') ? 'r' : cs.every(c => c === 'yellow') ? 'y' : R.isPurple(v, recipe) ? 'p' : '';
+      if (known && cs.length) x[2] = cs.every(c => c === 'red') ? 'r' : cs.every(c => c === 'yellow') ? 'y' : R.isPurple(v, recipe) ? 'p' : cs.every(c => c === 'blue') ? 'b' : '';
       if (!x[1] && recipe.fields.done && R.clean(v.done).toLowerCase() === 'yes') x[1] = shift.checked ? secs(t) : 1;   // 1 = done before Scout looked
     }
 
