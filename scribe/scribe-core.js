@@ -92,6 +92,22 @@
 
     // The uploader's comments on the rows Scribe pasted → status/uploads.json for Dock (done, handover, or a question).
     let lastMarks = '', marksAt = 0, marksSha = null;
+    // Every numbered draft in the document, for the handover report: [first seen in the doc, uploaded at, colour, state], times in seconds.
+    let all = null, allFor = '';
+    const secs = t => Math.round(t / 1000);
+    function whole(list, hs) {
+      const first = !all || allFor !== shift; if (first) { all = {}; allFor = shift; }
+      const here = new Set();
+      for (const h of hs) { if (!h.row) continue; here.add(h.row); const x = all[h.row] = all[h.row] || [first ? 0 : secs(now()), 0, '', '']; x[2] = h.colour === 'red' ? 'r' : h.colour === 'yellow' ? 'y' : ''; x[3] = ''; }
+      for (const n of Object.keys(all)) if (!here.has(n)) delete all[n];
+      const rank = { handover: 1, done: 2 };
+      for (const c of list) {
+        const m = markOf(c.text), b = blockOf(c), x = b.row && all[b.row]; if (!m || !x || !rank[m.state]) continue;
+        if (m.state === 'done') { const at = c.at0 ? secs(c.at0) : 0; x[1] = at ? (x[1] > 1 ? Math.min(x[1], at) : at) : x[1] || (first ? 1 : secs(now())); }
+        if (!x[3] || rank[m.state] > rank[x[3]]) x[3] = m.state;
+      }
+      return all;
+    }
     async function watchUploads(force) {
       if (!shift || !doc.comments || (!force && now() - marksAt < 60000)) return;
       marksAt = now();
@@ -111,8 +127,9 @@
         }
       }
       // Highlight colours set by the uploader: yellow = on hold / handover, red = not required.
+      let hs = [];
       if (doc.highlights) {
-        const hs = await doc.highlights().catch(() => []);
+        hs = await doc.highlights().catch(() => []) || [];
         for (const h of hs || []) {
           if (!h.colour) continue;
           const st = h.colour === 'red' ? 'notneeded' : 'hold';
@@ -124,11 +141,15 @@
           }
         }
       }
-      const key = JSON.stringify(Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort());
-      if (key === lastMarks) return;
       const q = queue(); if (!q) return;
-      if (marksSha === null) { const r = await q.read('status/uploads.json'); marksSha = r.found ? r.sha : undefined; }
-      const data = { v: 1, shift, at: new Date(now()).toISOString(), rows };
+      if (marksSha === null) {
+        const r = await q.read('status/uploads.json'); marksSha = r.found ? r.sha : undefined;
+        if (r.found && r.data && r.data.shift === shift && r.data.all) { all = r.data.all; allFor = shift; }     // Scribe was reopened: keep the times it had
+      }
+      const table = whole(list, hs);
+      const key = JSON.stringify([Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort(), table]);
+      if (key === lastMarks) return;
+      const data = { v: 1, shift, at: new Date(now()).toISOString(), rows, all: table };
       let r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks');
       if (r.error) { const c = await q.read('status/uploads.json'); marksSha = c.found ? c.sha : undefined; r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks'); }
       if (!r.error) {

@@ -117,7 +117,7 @@
     async function watchColour(n, st, v) {
       const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || []));
       if (!cs.length) return;
-      const now1 = cs.includes('red') ? 'red' : cs.includes('yellow') ? 'yellow' : R.isPurple(v, recipe) ? 'purple' : 'none';
+      const now1 = cs.every(c => c === 'red') ? 'red' : cs.every(c => c === 'yellow') ? 'yellow' : R.isPurple(v, recipe) ? 'purple' : 'none';
       if (st.colour === undefined) { st.colour = now1; if (now1 === 'none') return; }
       else if (st.colour === now1) return;
       const q = queue(); if (!q) return;
@@ -174,6 +174,22 @@
       }
     }
 
+    /**
+     * The shift's timeline for the handover report: for every row, when it first appeared, when its draft was marked done, and
+     * its colour. [seen, done, colour, yours] in seconds, 0 = it was there before Scout looked; yours: 1 drafted, 2 entered, 3 both. No names.
+     */
+    const secs = t => Math.round(t / 1000);
+    function timeline(r, v, t) {
+      if (r.extra || !R.clean(v.headline) || !R.clean(v.country)) return;
+      const T = shift.time = shift.time || {}, x = T[r.row] = T[r.row] || [shift.checked ? secs(t) : 0, 0, '', 0];
+      const me = f => R.clean(v[f]).toLowerCase() === shift.me.toLowerCase();
+      x[3] = (me('drafter') ? 1 : 0) + (me('analyst') ? 2 : 0);
+      const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || [])).filter(Boolean);
+      const known = r.cells.some(c => c && c.fill !== undefined);
+      if (known && cs.length) x[2] = cs.every(c => c === 'red') ? 'r' : cs.every(c => c === 'yellow') ? 'y' : R.isPurple(v, recipe) ? 'p' : '';
+      if (!x[1] && recipe.fields.done && R.clean(v.done).toLowerCase() === 'yes') x[1] = shift.checked ? secs(t) : 1;   // 1 = done before Scout looked
+    }
+
     /** Counts for Dock's top strip. Numbers only, no names. */
     let statusSha = '', statusLast = '';
     let statusAt = 0;
@@ -182,7 +198,7 @@
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
         scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
-        problem: lastError ? 'Check failed: ' + lastError : '' };
+        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {} };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
       if (text === statusLast && now() - statusAt < 5 * 60000) return;
@@ -224,14 +240,20 @@
         const sentRows = rows.filter(r => (shift.rows[r.row] || {}).status === 'sent');
         await sheet.readDetails(recipe.sheet, sentRows, linkCols, colourCols);   // colours too: a sent row can turn red or yellow
 
+        // Everyone's rows: colour only, every third check, so red and yellow are counted for the whole shift.
+        shift.round = (shift.round || 0) + 1;
+        if (shift.round % 3 === 1) { const had = new Set([...detailed, ...sentRows.map(r => r.row)]); const rest = rows.filter(r => !had.has(r.row) && !r.extra && R.clean((r.cells[R.colIndex(fields.headline.cols[0])] || {}).text)); if (rest.length) await sheet.readDetails(recipe.sheet, rest, [], colourCols); }
+
         // Rows we sent that are now below the last filled row were deleted from the sheet.
         for (const [n, st] of Object.entries(shift.rows)) if (st.status === 'sent' && Number(n) > last) await removed(Number(n), st);
         posted = 0;
         const t = now();
         shift.last = last;
+        for (const n of Object.keys(shift.time || {})) if (Number(n) > last) delete shift.time[n];
         for (const r of rows) {
           const v = R.view(r.cells, recipe);
           if (!r.extra && R.clean(v.headline) && R.clean(v.country)) posted++;   // a real event: half-filled rows (someone typing below) do not count
+          timeline(r, v, t);
           const st = shift.rows[r.row] = shift.rows[r.row] || {};
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.free = !R.clean(v.drafter); if (r.extra) st.extra = true;

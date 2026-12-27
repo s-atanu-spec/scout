@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.4.4';
+  const VERSION = '0.5.0';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,7 +41,7 @@ const armed = (btn, text) => {
       if (!Office.context.requirements.isSetSupported('WordApi', '1.4')) return null;
       return Word.run(async ctx => {
         const cs = ctx.document.body.getComments();
-        cs.load('items/content');
+        cs.load('items/content,items/creationDate');
         await ctx.sync();
         const got = cs.items.map(c => {
           const ps = c.getRange().paragraphs; ps.load('items/text');
@@ -49,7 +49,7 @@ const armed = (btn, text) => {
           const before = [], after = [];
           let p = first; for (let i = 0; i < 4; i++) { p = p.getPreviousOrNullObject(); p.load('text'); before.unshift(p); }
           p = last; for (let i = 0; i < 2; i++) { p = p.getNextOrNullObject(); p.load('text'); after.push(p); }
-          c.replies.load('items/content');
+          c.replies.load('items/content,items/creationDate');
           return { c, ps, before, after };
         });
         await ctx.sync();
@@ -57,8 +57,9 @@ const armed = (btn, text) => {
         for (const g of got) {
           const b = g.before.map(x => x.isNullObject ? '' : x.text), mid = g.ps.items.map(x => x.text), a = g.after.map(x => x.isNullObject ? '' : x.text);
           const ctxt = { paras: [...b, ...mid, ...a], at: b.length, count: Math.max(1, mid.length) };
-          out.push({ text: g.c.content, ...ctxt });
-          for (const r of (g.c.replies && g.c.replies.items) || []) out.push({ text: r.content, ...ctxt });
+          const when = c => { const t = c.creationDate ? new Date(c.creationDate).getTime() : 0; return t > 0 ? t : 0; };
+          out.push({ text: g.c.content, at0: when(g.c), ...ctxt });
+          for (const r of (g.c.replies && g.c.replies.items) || []) out.push({ text: r.content, at0: when(r), ...ctxt });
         }
         return out;
       });
