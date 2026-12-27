@@ -97,7 +97,7 @@
       }
       if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
       solved('send'); solved('nokey');
-      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice();
+      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice(); st.sentHead = v.headline;
       say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
@@ -134,6 +134,22 @@
       const r = await q.create('notices/' + book + '/' + n + '-' + (update ? 'update' : 'manual') + '.json',
         { v: 1, row: n, label: v.label, kind: update ? 'update' : 'manual', reason: update ? 'Update' : st.reason, loud: R.wantsAlert({ result: 'manual' }, v, recipe), at: new Date(now()).toISOString() }, 'Scout: notice row ' + n);
       if (!r.error) { st.noticed = true; say('Row ' + n + ': told Dock (' + (update ? 'update' : 'manual: ' + st.reason) + ').', 'alert'); }
+    }
+
+    /**
+     * The monitor cleared a row and typed a different event into it. Then every link we sent is gone and the headline is another
+     * one. Two checks in a row must agree. Returns 'wait', 'swap' or ''.
+     */
+    const bag = t => new Set(R.clean(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3));
+    async function swapped(n, st, v) {
+      const links = (v.links || []).filter(Boolean), was = (st.sentLinks || []).filter(Boolean);
+      if (was.length ? !links.length || links.includes(was[0]) : !st.sentHead || st.sentHead === v.headline) { st.swap = 0; return ''; }
+      const q = queue(); if (!q) return '';
+      const p = await q.read('events/' + book + '/' + n + '.json'); if (p.error || !p.found) return '';
+      const d = p.data || {}, a = bag(d.headline), b = bag(v.headline); let both = 0; for (const w of a) if (b.has(w)) both++;
+      if ((d.links || []).some(l => links.includes(l)) || both >= 0.5 * Math.min(a.size, b.size)) { st.swap = 0; return ''; }
+      st.swap = (st.swap || 0) + 1;
+      return st.swap >= 2 ? 'swap' : 'wait';
     }
 
     /** A link added to a row already sent: tell Dock, once per link. */
@@ -261,6 +277,17 @@
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
           if (st.status === 'sent' && !R.clean(v.headline)) { await removed(r.row, st); continue; } // row emptied in the sheet
           if (st.status === 'sent' && st.reason === 'Already in the queue' && !st.verified) { await send(r.row, st, v); continue; } // older Scout: check that copy once
+          if (st.status === 'sent') {
+            const sw = await swapped(r.row, st, v);
+            if (sw === 'wait') continue;
+            if (sw === 'swap') {
+              const o = R.evaluate(v, recipe, shift.me);
+              if (o.result !== 'claim' && o.result !== 'mine') await removed(r.row, st);          // not one for Dock any more: take the old one off
+              for (const k of Object.keys(st)) if (!['headline', 'label', 'mine', 'free', 'finished', 'extra'].includes(k)) delete st[k];
+              st.swapAt = t; if (shift.time && shift.time[r.row]) shift.time[r.row] = [secs(t), 0, '', shift.time[r.row][3]];
+              say('Row ' + r.row + ' now holds a different event: starting it afresh.', 'alert');
+            }
+          }
           if (st.status === 'sent') { await watchDrafter(r.row, st, v); if (st.given) continue; await watchColour(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
