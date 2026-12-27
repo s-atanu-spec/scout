@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '1.1.5';
+  const VERSION = '1.1.6';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -14,9 +14,9 @@
   const NAME_FIELDS = ['analyst', 'drafter'];
 
   // ---------- storage (falls back to memory if the browser blocks it) ----------
+  let ls = null;   // shared with the reload after a dropped Excel session, further down
   const store = (() => {
     const mem = {};
-    let ls = null;
     try { localStorage.setItem('scout:t', '1'); localStorage.removeItem('scout:t'); ls = localStorage; } catch { ls = null; }
     return {
       get(k) { try { const v = ls ? ls.getItem(k) : mem[k]; return v ? JSON.parse(v) : null; } catch { return null; } },
@@ -144,15 +144,16 @@
       <div class="grow"><div class="head">${title}</div><div class="sub">${sub}</div></div>${st.sentAt ? `<span class="small faint">${time(st.sentAt)}</span>` : ''}</div>`;
   }
 
+  let earlier = '';
   function shiftView() {
     if (!engine.shift) return offShiftView();
     const c = engine.counts(), sh = engine.shift;
     const pct = v => (c.posted ? (100 * v / c.posted).toFixed(1) : 0) + '%';
     const rows = Object.entries(sh.rows).map(([n, st]) => [Number(n), st]).filter(([, st]) => st.headline).sort((a, b) => b[0] - a[0]);
     const pick = {
-      mine: st => ['sent', 'held', 'manual'].includes(st.status) || st.mine,
-      manual: st => st.status === 'manual',
-      open: st => ['settling', 'wait', 'paused', 'open', 'held', 'notready'].includes(st.status),
+      mine: st => !st.given && (['sent', 'held'].includes(st.status) || st.mine),
+      manual: st => st.mine && ['manual', 'done'].includes(st.status),
+      open: st => ['settling', 'wait', 'paused', 'open', 'held', 'notready'].includes(st.status) || (st.status === 'manual' && !st.mine) || (st.given && st.free),
       all: () => true,
     };
     const shown = rows.filter(([, st]) => pick[filter](st));
@@ -182,6 +183,8 @@
           <div class="minibar"><div style="width:${c.mineTotal ? Math.round(100 * c.finished / c.mineTotal) : 0}%"></div></div></div>
         <div class="row statchips"><span class="schip ${engine.busy ? 'busy' : 'ok'}"><i></i>${engine.busy ? 'Checking…' : 'Checked ' + time(engine.lastCheck)}</span><span class="schip ${engine.dock && engine.dock.lastPickup ? (dockLate ? 'bad' : 'ok') : 'none'}"><i></i>${dockLine}</span></div>
         ${dockLate ? '<div class="warn">Dock has not picked up for over 10 minutes. Is Dock open in your drafting profile?</div>' : ''}
+        <div class="row earlier" style="flex-wrap:nowrap"><label class="grow small muted" for="earlier">Row from an earlier shift</label><input id="earlier" type="number" min="2" placeholder="Row" value="${esc(earlier)}" style="width:78px;flex:none"><button data-act="add-row" style="flex:none">Add</button></div>
+        ${(sh.extra || []).length ? `<div class="row">${sh.extra.map(n3 => `<button data-act="drop-row" data-v="${n3}" title="Stop counting row ${n3}">Row ${n3} ×</button>`).join('')}</div>` : ''}
       </section>
       <section class="card">
         <div class="chips" role="group" aria-label="Filter">
@@ -329,12 +332,13 @@
 
   // ---------- render ----------
   function render() {
-    setStatus();
+    setStatus(); const typing = document.activeElement && document.activeElement.id === 'earlier';
     document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     const v = $('view');
     if (tab === 'shift') v.innerHTML = shiftView();
     else if (tab === 'recipe') v.innerHTML = recipeView();
     else v.innerHTML = logView();
+    if (typing && $('earlier')) $('earlier').focus();
   }
   /** Engine updates redraw Shift and Log; the Recipe tab is left alone while you edit. */
   function onEngineChange() {
@@ -350,6 +354,8 @@
     switch (name) {
       case 'tab': tab = v; render(); break;
       case 'filter': filter = v; render(); break;
+      case 'add-row': { const e = engine.addRow(parseInt($('earlier').value, 10)); if (e) return toast(e); earlier = ''; render(); toast('Added. Your start row stays the same.'); break; }
+      case 'drop-row': engine.dropRow(Number(v)); render(); break;
       case 'start': {
         unlockAudio();
         const row = parseInt($('startRow').value, 10), me = R.clean($('me').value);
@@ -477,6 +483,8 @@
       if (e.type === 'change' && (el.tagName === 'SELECT' || kind === 'bool')) render();   // test type may show/hide the values box
     };
     view.addEventListener('input', bind);
+    view.addEventListener('input', e => { if (e.target.id === 'earlier') earlier = e.target.value; });
+    view.addEventListener('keydown', e => { if (e.target.id === 'earlier' && e.key === 'Enter') act('add-row'); });
     view.addEventListener('change', bind);
     setInterval(() => { if (tab === 'shift' && engine && engine.shift) render(); }, 15000); // countdowns
   }

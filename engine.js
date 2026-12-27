@@ -60,10 +60,27 @@
       say('Recipe loaded: ' + recipe.name + ' v' + recipe.version + '.');
     }
 
+    const extras = () => (shift && shift.extra) || [];
+
+    /**
+     * A row already sent, but the drafter cell now holds another name (or is empty): it is no longer yours. Two checks in a row
+     * must agree, so a half-typed cell changes nothing. Dock takes it off the queue. If your name comes back, so does the row.
+     */
+    async function watchDrafter(n, st, v) {
+      st.away = st.mine ? 0 : (st.away || 0) + 1;
+      const given = st.away >= 2;
+      if (given === !!st.given || (st.away === 1 && !st.given)) return;
+      const q = queue(); if (!q) return;
+      const r = await q.create('notices/' + book + '/' + n + '-drafter-' + now() + '.json', { v: 1, row: n, kind: given ? 'reassigned' : 'back', taken: !!R.clean(v.drafter), at: new Date(now()).toISOString() }, 'Scout: row ' + n + (given ? ' is no longer yours' : ' is yours again'));
+      if (r.error) return;
+      st.given = given;
+      say('Row ' + n + (given ? (R.clean(v.drafter) ? ' now has another drafter' : ' no longer has your name') + ': taken out of your count, told Dock.' : ' has your name again: counted, told Dock.'), 'info');
+    }
+
     async function send(n, st, v) {
       const q = queue();
       if (!q) { st.status = 'held'; return problem('nokey', 'No GitHub key: claimed rows wait here until you add one.'); }
-      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString() });
+      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString(), ...(st.extra ? { extra: true } : {}) });
       const path = 'events/' + book + '/' + n + '.json';
       let r = await q.create(path, data, 'Scout: row ' + n);
       if (r.exists) {
@@ -73,7 +90,7 @@
         const old = cur.found ? cur.data || {} : null;
         const age = old && old.claimedAt ? now() - new Date(old.claimedAt).getTime() : Infinity;
         const differs = old && (String(old.headline || '') !== String(data.headline || '') || JSON.stringify(old.links || []) !== JSON.stringify(data.links || []) || String(old.country || '') !== String(data.country || ''));
-        if (cur.found && (differs || age > 18 * 3600000)) {
+        if (cur.found && (differs || st.extra || age > 18 * 3600000)) {
           const sv = await q.save(path, data, cur.sha, 'Scout: row ' + n + ' (replaces an old copy)');
           r = sv.error ? { error: sv.error } : { created: true, replaced: true };
         }
@@ -147,7 +164,7 @@
           const r = await q.read('pasted/' + key); if (r.error || !r.found) continue;
           const p = r.data || {};
           const row = Number(p.row);
-          if (!row || (p.book && p.book !== book) || row < shift.startRow) { shift.pasted[key] = 'not this sheet'; continue; }
+          if (!row || (p.book && p.book !== book) || (row < shift.startRow && !extras().includes(row))) { shift.pasted[key] = 'not this sheet'; continue; }
           const m = await sheet.markDone(recipe.sheet, row, fields.done.cols[0], fields.drafter.cols[0], shift.me);
           shift.pasted[key] = m.ok ? 'yes' : m.reason;
           if (m.ok && !m.already) say('Row ' + row + ': pasted into the doc, "Yes" written in ' + fields.done.cols[0] + '.', 'sent');
@@ -164,7 +181,7 @@
       const q = queue(); if (!q || !q.save) return;
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
-        scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow),
+        scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
         problem: lastError ? 'Check failed: ' + lastError : '' };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
@@ -195,6 +212,8 @@
         const start = shift.startRow;
         const texts = last >= start ? await sheet.readText(recipe.sheet, start, last, width) : [];
         const rows = texts.map((cells, i) => ({ row: start + i, cells }));
+        // Rows from an earlier shift that you added by number. They do not move your start row.
+        for (const n of extras()) if (n < start) { const c = await sheet.readText(recipe.sheet, n, n, width); if (c[0]) rows.push({ row: n, cells: c[0], extra: true }); }
         // Links and colours are read for rows that still need a decision, and links
         // also for rows already sent (to spot a link added later).
         const open = rows.filter(r => !FINAL.has((shift.rows[r.row] || {}).status));
@@ -212,20 +231,21 @@
         shift.last = last;
         for (const r of rows) {
           const v = R.view(r.cells, recipe);
-          if (R.clean(v.headline) && R.clean(v.country)) posted++;   // a real event: half-filled rows (someone typing below) do not count
+          if (!r.extra && R.clean(v.headline) && R.clean(v.country)) posted++;   // a real event: half-filled rows (someone typing below) do not count
           const st = shift.rows[r.row] = shift.rows[r.row] || {};
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
+          st.free = !R.clean(v.drafter); if (r.extra) st.extra = true;
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
           if (st.status === 'sent' && !R.clean(v.headline)) { await removed(r.row, st); continue; } // row emptied in the sheet
           if (st.status === 'sent' && st.reason === 'Already in the queue' && !st.verified) { await send(r.row, st, v); continue; } // older Scout: check that copy once
-          if (st.status === 'sent') { await watchColour(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
+          if (st.status === 'sent') { await watchDrafter(r.row, st, v); if (st.given) continue; await watchColour(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
           st.reason = outcome.reason;
           if (outcome.result === 'notready') { st.status = 'notready'; continue; }
           const settle = (Number(recipe.ready.settleMinutes) || 0) * 60000;
           // Rows already posted when the shift starts are claimed at once; only new rows wait.
-          if (!st.firstSeen) st.firstSeen = shift.checked ? t : t - settle;
+          if (!st.firstSeen) st.firstSeen = shift.checked && !r.extra ? t : t - settle;
           const left = st.firstSeen + settle - t;
           if (left > 0 && (outcome.result === 'claim' || outcome.result === 'mine')) { st.status = 'settling'; st.left = left; continue; }
           if (outcome.result === 'claim' || outcome.result === 'mine') {
@@ -284,17 +304,21 @@
     function counts() {
       const c = { posted, scout: 0, manual: 0, others: 0, open: 0, settling: 0, held: 0, finished: 0, mineTotal: 0, skipped: 0 };
       if (!shift) return c;
+      let added = 0;
       for (const st of Object.values(shift.rows)) {
-        if (st.status === 'sent' || st.status === 'held') c.scout++;
-        else if (st.status === 'manual' || (st.status === 'done' && st.mine)) c.manual++;
-        else if (st.status === 'others' || (st.status === 'done' && !st.mine)) c.others++;
+        const before = c.scout + c.manual + c.others + c.skipped;
+        if (st.given) { if (!st.free) c.others++; }                                   // was yours, now someone else's (or nobody's: open)
+        else if (st.status === 'sent' || st.status === 'held') c.scout++;
+        else if ((st.status === 'manual' || st.status === 'done') && st.mine) c.manual++;   // an update nobody has taken yet is open, not yours
+        else if (st.status === 'others' || st.status === 'done') { if (!st.extra) c.others++; }
         else if (st.status === 'skip') c.skipped++;
+        if (st.extra) added += c.scout + c.manual + c.others + c.skipped - before;
         if (st.status === 'settling') c.settling++;
         if (st.status === 'held') c.held++;
         if (st.mine) c.mineTotal++;
         if (st.finished) c.finished++;
       }
-      c.open = Math.max(0, c.posted - c.scout - c.manual - c.others - c.skipped);
+      c.open = Math.max(0, c.posted - (c.scout + c.manual + c.others + c.skipped - added));
       return c;
     }
 
@@ -302,10 +326,10 @@
       if (!shift) return '';
       const c = counts();
       // Same rule as the counts: manual = rows Scout handed to you, plus your rows Scout did not send (done straight in the sheet).
-      const list = s => Object.entries(shift.rows).filter(([, st]) => st.status === s || (s === 'manual' && st.status === 'done' && st.mine)).map(([n]) => n).join(', ') || '-';
+      const list = s => Object.entries(shift.rows).filter(([, st]) => !st.given && (s === 'manual' ? st.mine && ['manual', 'done'].includes(st.status) : st.status === s)).map(([n]) => n).join(', ') || '-';
       return [
         'Scout shift summary',
-        'Started ' + new Date(shift.startedAt).toLocaleString() + ' · rows ' + shift.startRow + '–' + Math.max(last, shift.startRow),
+        'Started ' + new Date(shift.startedAt).toLocaleString() + ' · rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and earlier rows ' + extras().join(', ') : ''),
         'Events posted: ' + c.posted,
         'Mine by Scout: ' + c.scout + ' (' + list('sent') + ')',
         'Mine manual: ' + c.manual + ' (' + list('manual') + ')',
@@ -332,6 +356,16 @@
         timer = setInterval(check, every);
         check();
       },
+      /** Count (and draft) a row from an earlier shift, without moving the start row. Returns an error text or ''. */
+      addRow(n) {
+        if (!shift) return 'Start your shift first.';
+        if (!(Number.isInteger(n) && n >= 2)) return 'Type a row number.';
+        if (n >= shift.startRow) return 'Row ' + n + ' is already in this shift (from row ' + shift.startRow + ').';
+        if (extras().includes(n)) return 'Row ' + n + ' is already added.';
+        shift.extra = [...extras(), n].sort((a, b) => a - b); save(); say('Row ' + n + ' from an earlier shift added.'); onChange(); check();
+        return '';
+      },
+      dropRow(n) { if (!shift) return; shift.extra = extras().filter(x => x !== n); delete shift.rows[n]; save(); say('Row ' + n + ' is no longer counted.'); onChange(); },
       pause(on) { if (shift) { shift.paused = on; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
       end() {
         const text = summary();
