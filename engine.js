@@ -97,7 +97,7 @@
       }
       if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
       solved('send'); solved('nokey');
-      delete st.force; st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice(); st.sentHead = v.headline;
+      delete st.force; st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice(); st.sentHead = v.headline; st.sentCells = Object.fromEntries(['headline', 'label', 'country', 'region', 'type'].map(f => [f, R.clean(v[f])]));
       say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
@@ -184,6 +184,25 @@
         const r = await q.create('notices/' + book + '/' + n + '-link-' + h + '.json', { v: 1, row: n, label: v.label, kind: 'newlink', link, at: new Date(now()).toISOString() }, 'Scout: new link on row ' + n);
         if (!r.error) { st.sentLinks.push(link); say('Row ' + n + ': new link sent to Dock.', 'alert'); }
       }
+    }
+
+    /**
+     * The event, label, country, region or "New" cell of a row already sent was changed. Two checks in a row must agree, so a
+     * half-typed cell tells nobody anything. Dock gets the old and the new text; no names.
+     */
+    const knowsEdits = () => { const x = String(dock && dock.version || '').split('.').map(Number); return x[0] > 1 || (x[0] === 1 && (x[1] > 1 || (x[1] === 1 && x[2] >= 32))); };
+    const WATCH = ['headline', 'label', 'country', 'region', 'type'];
+    async function watchEdits(n, st, v) {
+      const cur = Object.fromEntries(WATCH.map(f => [f, R.clean(v[f])]));
+      if (!st.sentCells) { st.sentCells = cur; return; }
+      if (!cur.headline || !cur.country) { st.editSeen = ''; return; }                      // being typed
+      const diff = WATCH.filter(f => cur[f] !== st.sentCells[f]); if (!diff.length) { st.editSeen = ''; return; }
+      const key = JSON.stringify(cur); if (st.editSeen !== key) { st.editSeen = key; return; }
+      const q = queue(); if (!q || !knowsEdits()) return;                                      // an older Dock would not understand it
+      const r = await q.create('notices/' + book + '/' + n + '-edited-' + now() + '.json', { v: 1, row: n, label: v.label, kind: 'edited', changes: diff.map(f => ({ field: f, from: st.sentCells[f].slice(0, 300), to: cur[f].slice(0, 300) })), at: new Date(now()).toISOString() }, 'Scout: row ' + n + ' changed in the sheet');
+      if (r.error) return;
+      st.sentCells = cur; st.editSeen = '';
+      say('Row ' + n + ' changed in the sheet (' + diff.join(', ') + '): told Dock.', 'info');
     }
 
     /** Scribe pasted a draft into the shift doc: write "Yes" in the done column. */
@@ -314,7 +333,7 @@
               say('Row ' + r.row + ' now holds a different event: starting it afresh.', 'alert');
             }
           }
-          if (st.status === 'sent') { await watchDrafter(r.row, st, v); if (st.given) continue; await watchColour(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
+          if (st.status === 'sent') { await watchDrafter(r.row, st, v); if (st.given) continue; await watchColour(r.row, st, v); await watchEdits(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
           const outcome = R.evaluate(v, recipe, shift.me);
           st.reason = outcome.reason;
