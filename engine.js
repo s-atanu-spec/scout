@@ -80,7 +80,7 @@
     async function send(n, st, v) {
       const q = queue();
       if (!q) { st.status = 'held'; return problem('nokey', 'No GitHub key: claimed rows wait here until you add one.'); }
-      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString(), ...(st.extra ? { extra: true } : {}) });
+      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString(), ...(st.extra ? { extra: true } : {}), ...(st.force ? { reread: true } : {}) });
       const path = 'events/' + book + '/' + n + '.json';
       let r = await q.create(path, data, 'Scout: row ' + n);
       if (r.exists) {
@@ -90,14 +90,14 @@
         const old = cur.found ? cur.data || {} : null;
         const age = old && old.claimedAt ? now() - new Date(old.claimedAt).getTime() : Infinity;
         const differs = old && (String(old.headline || '') !== String(data.headline || '') || JSON.stringify(old.links || []) !== JSON.stringify(data.links || []) || String(old.country || '') !== String(data.country || ''));
-        if (cur.found && (differs || st.extra || age > 18 * 3600000)) {
+        if (cur.found && (differs || st.force || st.extra || age > 18 * 3600000)) {
           const sv = await q.save(path, data, cur.sha, 'Scout: row ' + n + ' (replaces an old copy)');
           r = sv.error ? { error: sv.error } : { created: true, replaced: true };
         }
       }
       if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
       solved('send'); solved('nokey');
-      st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice(); st.sentHead = v.headline;
+      delete st.force; st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice(); st.sentHead = v.headline;
       say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
@@ -125,6 +125,26 @@
       if (r.error) return;
       st.colour = now1;
       say('Row ' + n + (now1 === 'red' ? ' turned red (not required): told Dock.' : now1 === 'yellow' ? ' turned yellow (on hold): told Dock.' : now1 === 'purple' ? ' is purple (future event, TASK): told Dock.' : ' lost its colour: told Dock.'), 'info');
+    }
+
+    /**
+     * Dock's "Re-read from sheet" button leaves requests/<book>/<row>-<time>.json. The name says it all, so nothing is opened.
+     * Returns the rows asked for since the last look (at most 30 minutes old).
+     */
+    async function requests() {
+      const q = queue(); if (!q || !shift) return [];
+      const r = await q.list('requests/' + book); if (r.error) return [];
+      const done = shift.asked = shift.asked || {}, out = [];
+      for (const f of r.items) {
+        const m = /^(\d+)-(\d{13})\.json$/.exec(f.name); if (!m || done[f.name] || now() - Number(m[2]) > 30 * 60000) continue;
+        out.push({ name: f.name, row: Number(m[1]) });
+      }
+      return out;
+    }
+    /** What came of it, in one word for Dock. No names. */
+    async function answer(a, result) {
+      const r = await queue().create('notices/' + book + '/' + a.name.replace('.json', '-reread.json'), { v: 1, row: a.row, kind: 'reread', result, at: new Date(now()).toISOString() }, 'Scout: row ' + a.row + ' read again');
+      if (!r.error) { shift.asked[a.name] = 1; say('Row ' + a.row + ' read again for Dock (' + result + ').', 'info'); }
     }
 
     /** Tell Dock about a row you draft yourself: an update, or a row with AFP/DPA. */
@@ -249,12 +269,13 @@
         for (const n of extras()) if (n < start) { const c = await sheet.readText(recipe.sheet, n, n, width); if (c[0]) rows.push({ row: n, cells: c[0], extra: true }); }
         // Links and colours are read for rows that still need a decision, and links
         // also for rows already sent (to spot a link added later).
-        const open = rows.filter(r => !FINAL.has((shift.rows[r.row] || {}).status));
+        const asks = await requests(), asked = new Set(asks.map(a => a.row));
+        const open = rows.filter(r => asked.has(r.row) || !FINAL.has((shift.rows[r.row] || {}).status));
         const detailed = new Set(open.map(r => r.row));
         const linkCols = fields.links.cols.map(R.colIndex);
         const colourCols = Object.values(fields).filter(f => f.read === 'colour').flatMap(f => f.cols.map(R.colIndex));
         await sheet.readDetails(recipe.sheet, open, linkCols, colourCols);
-        const sentRows = rows.filter(r => (shift.rows[r.row] || {}).status === 'sent');
+        const sentRows = rows.filter(r => !asked.has(r.row) && (shift.rows[r.row] || {}).status === 'sent');
         await sheet.readDetails(recipe.sheet, sentRows, linkCols, colourCols);   // colours too: a sent row can turn red or yellow
 
         // Everyone's rows: colour only, every third check, so red and yellow are counted for the whole shift.
@@ -275,6 +296,11 @@
           st.headline = v.headline; st.label = v.label; st.mine = R.clean(v.drafter).toLowerCase() === shift.me.toLowerCase();
           st.free = !R.clean(v.drafter); if (r.extra) st.extra = true;
           st.finished = st.mine && R.clean(v.done).toLowerCase() === 'yes';
+          if (asked.has(r.row) && R.clean(v.headline)) {
+            // Asked for by you: forget what was sent and decide the row again from what the sheet says now.
+            for (const k of Object.keys(st)) if (!['headline', 'label', 'mine', 'free', 'finished', 'extra'].includes(k)) delete st[k];
+            st.firstSeen = 1; st.force = true;
+          }
           if (st.status === 'sent' && !R.clean(v.headline)) { await removed(r.row, st); continue; } // row emptied in the sheet
           if (st.status === 'sent' && st.reason === 'Already in the queue' && !st.verified) { await send(r.row, st, v); continue; } // older Scout: check that copy once
           if (st.status === 'sent') {
@@ -315,6 +341,11 @@
           if (outcome.result === 'manual') st.wasManual = true;
           if (outcome.result === 'manual') await notice(r.row, st, v);
         }
+        for (const a of asks) {
+          const r = rows.find(x => x.row === a.row), st = shift.rows[a.row] || {};
+          await answer(a, !r ? 'outside' : !R.clean(st.headline) ? 'empty' : st.status || 'open');
+          if (st.status !== 'sent' && st.status !== 'held') delete st.force;
+        }
         shift.checked = true;
         await markPasted(fields);
         await writeStatus();
@@ -350,6 +381,10 @@
         onChange();
       }
     }
+
+    /** Between checks: did Dock ask for a row? Then check now. */
+    let askTimer = null;
+    async function listen() { if (busy || !shift) return; try { if ((await requests()).length) await check(); } catch { /* the next check tries again */ } }
 
     function counts() {
       const c = { posted, scout: 0, manual: 0, others: 0, open: 0, settling: 0, held: 0, finished: 0, mineTotal: 0, skipped: 0 };
@@ -404,6 +439,7 @@
         clearInterval(timer);
         const every = Math.max(0.5, Number(recipe.session.everyMinutes) || 1) * 60000;
         timer = setInterval(check, every);
+        clearInterval(askTimer); askTimer = setInterval(listen, 15000);
         check();
       },
       /** Count (and draft) a row from an earlier shift, without moving the start row. Returns an error text or ''. */
@@ -419,7 +455,7 @@
       pause(on) { if (shift) { shift.paused = on; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
       end() {
         const text = summary();
-        clearInterval(timer); timer = null; clearTimeout(settleTimer);
+        clearInterval(askTimer); clearInterval(timer); timer = null; clearTimeout(settleTimer);
         if (shift) { store.set('scout:lastSummary', text); store.remove(key); }
         shift = null; say('Shift ended.'); onChange();
         return text;
@@ -430,7 +466,7 @@
         // A new check interval takes effect at once, without stopping the shift.
         if (timer && Number(r.session.everyMinutes) !== before) { clearInterval(timer); timer = setInterval(check, Math.max(0.5, Number(r.session.everyMinutes) || 1) * 60000); }
       },
-      stopTimer() { clearInterval(timer); timer = null; clearTimeout(settleTimer); },
+      listen, stopTimer() { clearInterval(askTimer); clearInterval(timer); timer = null; clearTimeout(settleTimer); },
     };
   }
 
