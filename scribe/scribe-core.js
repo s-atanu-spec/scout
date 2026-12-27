@@ -63,7 +63,7 @@
 
   function createScribe({ doc, queue, now = () => Date.now(), onChange = () => {} }) {
     let running = false, shift = null, busy = false, lastCheck = 0, problem = '';
-    let waiting = 0;
+    let waiting = 0, live = '';
     const log = [];
     const say = (text, kind = 'info') => { log.unshift({ at: now(), text, kind }); if (log.length > 200) log.length = 200; };
 
@@ -71,7 +71,11 @@
       const q = queue(); if (!q) return { error: 'Add the GitHub key first.' };
       const r = await q.list('approved');
       if (r.error) return { error: r.error };
-      return { list: r.items.filter(x => x.type === 'dir').map(x => x.name).sort().reverse() };
+      // The shift running in Dock comes first, also before its first draft is approved.
+      const set = new Set(r.items.filter(x => x.type === 'dir').map(x => x.name)), d = await q.read('status/dock.json');
+      live = d.found && d.data && /^\d{8}-\d{4}$/.test(d.data.shift || '') && now() - Date.parse(d.data.at) < 20 * 60000 ? d.data.shift : '';
+      if (live) set.add(live);
+      return { list: [...set].sort().reverse(), live };
     }
 
     // A sign of life for Dock's pre-shift check: status/scribe.json, at most every 5 minutes
@@ -96,7 +100,7 @@
     let all = null, allFor = '';
     const secs = t => Math.round(t / 1000);
     function whole(list, hs) {
-      const first = !all || allFor !== shift; if (first) { all = {}; allFor = shift; }
+      const first = !all || allFor !== doc.name(); if (first) { all = {}; allFor = doc.name(); }   // one document, one table: picking another shift keeps its times
       const here = new Set();
       for (const h of hs) { if (!h.row) continue; here.add(h.row); const x = all[h.row] = all[h.row] || [first ? 0 : secs(now()), 0, '', '']; x[2] = h.colour === 'red' ? 'r' : h.colour === 'yellow' ? 'y' : ''; x[3] = ''; }
       for (const n of Object.keys(all)) if (!here.has(n)) delete all[n];
@@ -107,6 +111,11 @@
         if (!x[3] || rank[m.state] > rank[x[3]]) x[3] = m.state;
       }
       return all;
+    }
+    /** The whole document, whoever pasted the drafts. */
+    function totals() {
+      const v = Object.entries(all && allFor === doc.name() ? all : {}), red = v.filter(([, x]) => x[2] === 'r'), up = v.filter(([, x]) => x[2] !== 'r' && x[1]), hold = v.filter(([, x]) => x[2] !== 'r' && !x[1] && (x[2] === 'y' || x[3] === 'handover'));
+      return { all: v.length, up: up.length, red: red.length, hold: hold.length, rows: v.map(([row, x]) => ({ row, state: x[2] === 'r' ? 'not required' : x[1] ? 'uploaded' : x[2] === 'y' || x[3] === 'handover' ? 'on hold' : 'waiting' })) };
     }
     async function watchUploads(force) {
       if (!shift || !doc.comments || (!force && now() - marksAt < 60000)) return;
@@ -144,18 +153,18 @@
       const q = queue(); if (!q) return;
       if (marksSha === null) {
         const r = await q.read('status/uploads.json'); marksSha = r.found ? r.sha : undefined;
-        if (r.found && r.data && r.data.shift === shift && r.data.all) { all = r.data.all; allFor = shift; }     // Scribe was reopened: keep the times it had
+        if (r.found && r.data && r.data.all && (r.data.doc ? r.data.doc === doc.name() : r.data.shift === shift)) { all = r.data.all; allFor = doc.name(); }     // Scribe was reopened: keep the times it had
       }
       const table = whole(list, hs);
-      const key = JSON.stringify([Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort(), table]);
+      const key = JSON.stringify([shift, Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort(), table]);
       if (key === lastMarks) return;
-      const data = { v: 1, shift, at: new Date(now()).toISOString(), rows, all: table };
+      const data = { v: 1, shift, at: new Date(now()).toISOString(), doc: doc.name(), rows, all: table };
       let r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks');
       if (r.error) { const c = await q.read('status/uploads.json'); marksSha = c.found ? c.sha : undefined; r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks'); }
       if (!r.error) {
         marksSha = r.sha || marksSha; lastMarks = key;
-        const n = Object.values(rows), c = s => n.filter(x => x.state === s).length, a = c('note');
-        say('Uploader: ' + c('done') + ' uploaded' + (c('hold') ? ', ' + c('hold') + ' on hold' : '') + (c('notneeded') ? ', ' + c('notneeded') + ' not required' : '') + (a ? ', ' + a + ' question' + (a > 1 ? 's' : '') + ' for you' : '') + '.', a ? 'problem' : 'info');
+        const n = Object.values(rows), c = s => n.filter(x => x.state === s).length, a = c('note'), T = totals();
+        say('In this document: ' + T.all + ' draft' + (T.all === 1 ? '' : 's') + ', ' + T.up + ' uploaded' + (T.hold ? ', ' + T.hold + ' on hold' : '') + (T.red ? ', ' + T.red + ' not required' : '') + (a ? ', ' + a + ' question' + (a > 1 ? 's' : '') + ' for you' : '') + '.', a ? 'problem' : 'info');
       }
       return rows;
     }
@@ -203,12 +212,12 @@
       } finally {
         busy = false; lastCheck = now(); onChange();
         beat(false);
-        watchUploads(false).catch(() => {});
+        watchUploads(false).then(() => onChange()).catch(() => {});
       }
     }
 
     return {
-      shifts, check, clean, watchUploads,
+      shifts, check, clean, watchUploads, totals,
       start(id) { setTimeout(() => beat(true), 0); shift = id; running = true; say('Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
       stop() { running = false; setTimeout(() => beat(true), 0); say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
       end() { setTimeout(() => beat(true), 0); running = false; const was = shift; shift = null; waiting = 0; problem = ''; log.length = 0; if (was) say('Shift of ' + shiftLabel(was) + ' ended. Pick the next shift when it starts.'); onChange(); },

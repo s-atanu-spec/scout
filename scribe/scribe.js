@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.5.0';
+  const VERSION = '0.5.1';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -166,11 +166,12 @@ const armed = (btn, text) => {
     let h = '';
     if (s && s.problem) h += '<section class="card problem"><b>' + esc(s.problem) + '</b></section>';
     h += '<section class="card"><div class="small muted">This document</div><div class="docname">' + esc(docAdapter.name()) + '</div>' +
-      '<div class="stat2"><div style="background:#eef7f0"><b style="color:#1a7f37">' + (cur ? thisShift.length : pastedHere.length) + '</b><span class="small muted">' + (cur ? 'Pasted this shift' : 'Pasted here') + '</span></div><div style="background:#eef3fc"><b style="color:#2457c5">' + (s ? s.waiting : 0) + '</b><span class="small muted">Approved, coming</span></div></div>';
+      '<div class="stat2"><div style="background:#eef7f0"><b style="color:#1a7f37">' + (cur ? thisShift.length : pastedHere.length) + '</b><span class="small muted">' + (cur ? 'Pasted by Scribe' : 'Pasted here') + '</span></div><div style="background:#eef3fc"><b style="color:#2457c5">' + (s ? s.waiting : 0) + '</b><span class="small muted">Approved, coming</span></div></div>';
+    { const T = s && s.totals(); if (T && T.all) h += '<div class="small" style="margin:8px 0"><b>Whole document, everyone: ' + T.all + ' draft' + (T.all === 1 ? '' : 's') + ', ' + T.up + ' uploaded' + (T.hold ? ', ' + T.hold + ' on hold' : '') + (T.red ? ', ' + T.red + ' not required' : '') + '</b><br><span class="muted">' + T.rows.map(r => '#' + esc(r.row) + ' ' + r.state).join(' · ') + '</span></div>'; }
     if (!conn.token) h += '<p class="small">Add the GitHub key below first.</p>';
     else if (s && s.running) {
       const newer = shifts.find(x => x > s.shift);
-      if (newer) h += '<div class="newer"><b>A newer shift has approved drafts: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
+      if (newer) h += '<div class="newer"><b>You are pasting an older shift. Newer one: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
       h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
         '<div class="row"><button class="primary grow" data-act="now">↻ Check now</button><button class="danger" data-act="stop">❚❚ Pause</button></div>' +
         '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>';

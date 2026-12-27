@@ -180,8 +180,9 @@
      */
     const secs = t => Math.round(t / 1000);
     function timeline(r, v, t) {
-      if (r.extra || !R.clean(v.headline) || !R.clean(v.country)) return;
-      const T = shift.time = shift.time || {}, x = T[r.row] = T[r.row] || [shift.checked ? secs(t) : 0, 0, '', 0];
+      if (!R.clean(v.headline) || !R.clean(v.country)) return;
+      // Earlier rows you added by number: kept apart, they are not events of this shift.
+      const T = r.extra ? (shift.time2 = shift.time2 || {}) : (shift.time = shift.time || {}), x = T[r.row] = T[r.row] || [shift.checked && !r.extra ? secs(t) : 0, 0, '', 0];
       const me = f => R.clean(v[f]).toLowerCase() === shift.me.toLowerCase();
       x[3] = (me('drafter') ? 1 : 0) + (me('analyst') ? 2 : 0);
       const cs = Object.keys(recipe.fields).filter(k => recipe.fields[k].read === 'colour').flatMap(k => [].concat(v[k] || [])).filter(Boolean);
@@ -198,7 +199,7 @@
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
         scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
-        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {} };
+        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {} };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
       if (text === statusLast && now() - statusAt < 5 * 60000) return;
@@ -387,7 +388,7 @@
         shift.extra = [...extras(), n].sort((a, b) => a - b); save(); say('Row ' + n + ' from an earlier shift added.'); onChange(); check();
         return '';
       },
-      dropRow(n) { if (!shift) return; shift.extra = extras().filter(x => x !== n); delete shift.rows[n]; save(); say('Row ' + n + ' is no longer counted.'); onChange(); },
+      dropRow(n) { if (!shift) return; shift.extra = extras().filter(x => x !== n); delete shift.rows[n]; if (shift.time2) delete shift.time2[n]; save(); say('Row ' + n + ' is no longer counted.'); onChange(); },
       pause(on) { if (shift) { shift.paused = on; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
       end() {
         const text = summary();
