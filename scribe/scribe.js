@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.5.1';
+  const VERSION = '0.5.2';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,24 +88,24 @@ const armed = (btn, text) => {
     /**
      * Paste one draft in the shift doc's own format:
      * label (bold, red highlight) · #row (bold) · TASK (future events) · "Title:" bold + title · blank line ·
-     * "Description:" bold + text · "DPA" and/or links right under it · "Location:" and "WKT:" only when the draft
+     * "Description:" bold + text · "DPA" and/or links right under it · "Suggested type:", "Suggested level:", "Location:" and "WKT:" only when the draft
      * has them (each after a blank line; none in the update format) · one blank line before the next draft.
      */
     async append(text) {
       const lines = text.split('\n').map(l => l.trim());
-      const label = lines[0] && !/^(#\d|TASK$|Title:|Description:|https?:|Update No:|Previous Title:|DPA$|Location:|WKT:)/.test(lines[0]) ? lines[0] : '';
+      const label = lines[0] && !/^(#\d|TASK$|Title:|Description:|https?:|Update No:|Previous Title:|DPA$|Location:|WKT:|(?:Suggested )?(?:[Tt]ype|[Ll]evel):)/.test(lines[0]) ? lines[0] : '';
       const row = lines.find(l => /^#\d+/.test(l)) || '';
       const title = (lines.find(l => /^Title:/.test(l)) || '').replace(/^Title:\s*/, '');
       // The description may run over several lines: everything up to the links, Location, WKT or another field.
       const d0 = lines.findIndex(l => /^Description:/.test(l));
       let d1 = d0 + 1;
-      while (d0 >= 0 && d1 < lines.length && !/^(https?:\/\/|DPA$|Location:|WKT:|Title:|Update No:|Previous Title:|Updated? Title:|#\d+$)/.test(lines[d1])) d1++;
+      while (d0 >= 0 && d1 < lines.length && !/^(https?:\/\/|DPA$|Location:|WKT:|(?:Suggested )?(?:[Tt]ype|[Ll]evel):|Title:|Update No:|Previous Title:|Updated? Title:|#\d+$)/.test(lines[d1])) d1++;
       while (d1 > d0 + 1 && !lines[d1 - 1]) d1--;
       const desc = d0 < 0 ? '' : lines[d0].replace(/^Description:\s*/, '');
       const more = d0 < 0 ? [] : lines.slice(d0 + 1, d1);
       const links = lines.filter(l => /^https?:\/\/\S+$/.test(l) || l === 'DPA');
       const extra = k => (lines.find(l => l.startsWith(k + ':')) || '').slice(k.length + 1).trim();
-      const location = extra('Location'), wkt = extra('WKT');
+      const location = extra('Location'), wkt = extra('WKT'), type = extra('Suggested type') || extra('Type'), level = extra('Suggested level') || extra('Level');
       await Word.run(async ctx => {
         const body = ctx.document.body;
         const last = body.paragraphs.getLastOrNullObject();
@@ -130,6 +130,8 @@ const armed = (btn, text) => {
           labelled('Description:', desc);
           for (const l of more) para(l);
           for (const url of links) { const p = para(url); if (/^https?:/.test(url)) try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ } }
+          if (type) labelled('Suggested type:', type);
+          if (level) labelled('Suggested level:', level);
           if (location) labelled('Location:', location);
           if (wkt) labelled('WKT:', wkt);
           await ctx.sync();
@@ -143,6 +145,7 @@ const armed = (btn, text) => {
           const p = para(url);
           if (/^https?:/.test(url)) try { p.getRange('Content').hyperlink = url; } catch { /* plain text is fine */ }
         }
+        if (type || level) { para(''); if (type) labelled('Suggested type:', type); if (level) labelled('Suggested level:', level); }
         if (location) { para(''); labelled('Location:', location); }
         if (wkt) { para(''); labelled('WKT:', wkt); }
         await ctx.sync();
