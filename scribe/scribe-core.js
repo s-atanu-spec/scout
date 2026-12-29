@@ -96,13 +96,13 @@
 
     // The uploader's comments on the rows Scribe pasted → status/uploads.json for Dock (done, handover, or a question).
     let lastMarks = '', marksAt = 0, marksSha = null;
-    // Every numbered draft in the document, for the handover report: [first seen in the doc, uploaded at, colour, state], times in seconds.
+    // Every numbered draft in the document, for the handover report: [first seen in the doc, uploaded at, colour, state, title], times in seconds. No names.
     let all = null, allFor = '';
     const secs = t => Math.round(t / 1000);
     function whole(list, hs) {
       const first = !all || allFor !== doc.name(); if (first) { all = {}; allFor = doc.name(); }   // one document, one table: picking another shift keeps its times
       const here = new Set();
-      for (const h of hs) { if (!h.row) continue; here.add(h.row); const x = all[h.row] = all[h.row] || [first ? 0 : secs(now()), 0, '', '']; x[2] = h.colour === 'red' ? 'r' : h.colour === 'yellow' ? 'y' : ''; x[3] = ''; }
+      for (const h of hs) { if (!h.row) continue; here.add(h.row); const x = all[h.row] = all[h.row] || [first ? 0 : secs(now()), 0, '', '']; x[2] = h.colour === 'red' ? 'r' : h.colour === 'yellow' ? 'y' : ''; x[3] = ''; x[4] = String(h.title || '').slice(0, 180) || x[4] || ''; }
       for (const n of Object.keys(all)) if (!here.has(n)) delete all[n];
       const rank = { handover: 1, done: 2 };
       for (const c of list) {

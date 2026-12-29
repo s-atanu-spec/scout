@@ -152,7 +152,7 @@
       const q = queue(); if (!q || st.noticed) return;
       const update = !/^\s*new\s*$/i.test(String(v.type || ''));
       const r = await q.create('notices/' + book + '/' + n + '-' + (update ? 'update' : 'manual') + '.json',
-        { v: 1, row: n, label: v.label, kind: update ? 'update' : 'manual', reason: update ? 'Update' : st.reason, loud: R.wantsAlert({ result: 'manual' }, v, recipe), at: new Date(now()).toISOString() }, 'Scout: notice row ' + n);
+        { v: 1, row: n, label: v.label, kind: update ? 'update' : 'manual', reason: update ? 'Update' : st.reason, headline: String(v.headline || '').slice(0, 300), country: v.country || '', region: v.region || '', eventId: update ? String(v.type || '').trim().slice(0, 60) : '', links: (v.links || []).slice(0, 8), mine: R.clean(v.drafter).toLowerCase() === R.clean(shift.me).toLowerCase(), loud: R.wantsAlert({ result: 'manual' }, v, recipe), at: new Date(now()).toISOString() }, 'Scout: notice row ' + n);
       if (!r.error) { st.noticed = true; say('Row ' + n + ': told Dock (' + (update ? 'update' : 'manual: ' + st.reason) + ').', 'alert'); }
     }
 
