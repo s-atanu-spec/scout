@@ -80,7 +80,7 @@
     async function send(n, st, v) {
       const q = queue();
       if (!q) { st.status = 'held'; return problem('nokey', 'No GitHub key: claimed rows wait here until you add one.'); }
-      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString(), ...(st.extra ? { extra: true } : {}), ...(st.force ? { reread: true } : {}) });
+      const data = R.packet(v, n, recipe, { book, sheet: recipe.sheet, claimedAt: new Date(now()).toISOString(), ...(st.extra ? { extra: true } : {}), ...(st.force ? { reread: true } : {}), ...(isUpdate(v) ? { kind: 'update', eventId: eventIdOf(v) } : {}) });
       const path = 'events/' + book + '/' + n + '.json';
       let r = await q.create(path, data, 'Scout: row ' + n);
       if (r.exists) {
@@ -89,7 +89,7 @@
         const cur = await q.read(path);
         const old = cur.found ? cur.data || {} : null;
         const age = old && old.claimedAt ? now() - new Date(old.claimedAt).getTime() : Infinity;
-        const differs = old && (String(old.headline || '') !== String(data.headline || '') || JSON.stringify(old.links || []) !== JSON.stringify(data.links || []) || String(old.country || '') !== String(data.country || ''));
+        const differs = old && (String(old.headline || '') !== String(data.headline || '') || JSON.stringify(old.links || []) !== JSON.stringify(data.links || []) || String(old.country || '') !== String(data.country || '') || String(old.kind || '') !== String(data.kind || '') || String(old.eventId || '') !== String(data.eventId || ''));
         if (cur.found && (differs || st.force || st.extra || age > 18 * 3600000)) {
           const sv = await q.save(path, data, cur.sha, 'Scout: row ' + n + ' (replaces an old copy)');
           r = sv.error ? { error: sv.error } : { created: true, replaced: true };
@@ -98,7 +98,7 @@
       if (r.error) { st.status = 'held'; st.reason = 'Claimed, not sent yet (' + r.error + ')'; return problem('send', 'Row ' + n + ' is claimed but not sent: ' + r.error + ' Retrying every check.'); }
       solved('send'); solved('nokey');
       delete st.force; st.status = 'sent'; st.sentAt = now(); st.reason = r.exists ? 'Already in the queue' : r.replaced ? 'Sent to Dock (replaced an old copy)' : 'Sent to Dock'; st.verified = true; st.sentLinks = (v.links || []).slice(); st.sentHead = v.headline; st.sentCells = Object.fromEntries(['headline', 'label', 'country', 'region', 'type'].map(f => [f, R.clean(v[f])]));
-      say('Row ' + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
+      say((isUpdate(v) ? 'Update, row ' : 'Row ') + n + ' sent' + (r.exists ? ' (was already in the queue)' : '') + '.', 'sent');
     }
 
     /** A row we sent was deleted or emptied in the sheet: tell Dock so it leaves the queue. */
@@ -145,6 +145,19 @@
     async function answer(a, result) {
       const r = await queue().create('notices/' + book + '/' + a.name.replace('.json', '-reread.json'), { v: 1, row: a.row, kind: 'reread', result, at: new Date(now()).toISOString() }, 'Scout: row ' + a.row + ' read again');
       if (!r.error) { shift.asked[a.name] = 1; say('Row ' + a.row + ' read again for Dock (' + result + ').', 'info'); }
+    }
+
+    /**
+     * An update row holds the event ID (or another word) where a new event says "New". A Dock from 1.1.39 on opens it as an update
+     * card, so it is claimed and sent like a new event. An older Dock would draft it as a new event: for that one it stays a notice.
+     */
+    const isUpdate = v => !!R.clean(v.type) && !/^new$/i.test(R.clean(v.type));
+    const eventIdOf = v => ((/[A-Z]{2,4}-\d{8}-\d{1,6}-[A-Z]{2}/i.exec(R.clean(v.type)) || [''])[0]).toUpperCase();
+    const newer = (a, b, c) => { const x = String(dock && dock.version || '').split('.').map(Number); return x[0] > a || (x[0] === a && (x[1] > b || (x[1] === b && x[2] >= c))); };
+    const updateRule = x => x.field === 'type' && x.test === 'isNot' && x.result === 'manual' && (x.values || []).some(w => R.clean(w).toLowerCase() === 'new');
+    function decide(v, st) {
+      if (!isUpdate(v) || st.noticed || !newer(1, 1, 39)) return R.evaluate(v, recipe, shift.me);
+      return R.evaluate(v, { ...recipe, rules: recipe.rules.map(x => updateRule(x) ? { ...x, on: false } : x) }, shift.me);
     }
 
     /** Tell Dock about a row you draft yourself: an update, or a row with AFP/DPA. */
@@ -277,6 +290,7 @@
       const mine = busySince;
       try {
         await refreshRecipe();
+        if (!dock) { const q0 = queue(), d0 = q0 && await q0.read('status/dock.json'); if (d0 && d0.found) dock = d0.data; }   // which Dock is running decides what it can take
         const fields = recipe.fields;
         const width = R.width(recipe);
         last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0], shift.startRow);
@@ -326,7 +340,7 @@
             const sw = await swapped(r.row, st, v);
             if (sw === 'wait') continue;
             if (sw === 'swap') {
-              const o = R.evaluate(v, recipe, shift.me);
+              const o = decide(v, {});
               if (o.result !== 'claim' && o.result !== 'mine') await removed(r.row, st);          // not one for Dock any more: take the old one off
               for (const k of Object.keys(st)) if (!['headline', 'label', 'mine', 'free', 'finished', 'extra'].includes(k)) delete st[k];
               st.swapAt = t; if (shift.time && shift.time[r.row]) shift.time[r.row] = [secs(t), 0, '', shift.time[r.row][3]];
@@ -335,7 +349,7 @@
           }
           if (st.status === 'sent') { await watchDrafter(r.row, st, v); if (st.given) continue; await watchColour(r.row, st, v); await watchEdits(r.row, st, v); await watchLinks(r.row, st, v); continue; } // ours: watch colour and new links
           if (st.status === 'skip') continue;                      // red: off the watch list for good
-          const outcome = R.evaluate(v, recipe, shift.me);
+          const outcome = decide(v, st);
           st.reason = outcome.reason;
           if (outcome.result === 'notready') { st.status = 'notready'; continue; }
           const settle = (Number(recipe.ready.settleMinutes) || 0) * 60000;
