@@ -259,6 +259,34 @@
       if (!x[1] && recipe.fields.done && R.clean(v.done).toLowerCase() === 'yes') x[1] = shift.checked ? secs(t) : 1;   // 1 = done before Scout looked
     }
 
+    /**
+     * Which event stands in which row, for everyone's rows. An event that leaves the sheet is kept with two times: when it entered and
+     * when it was deleted. Usually another event is written over it. A row deleted in Excel moves the rows below it up: those keep their times.
+     * Nothing is believed before the next check says the same, so a cell being typed in does not count.
+     */
+    const words = s => new Set(R.clean(s).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2));
+    const alike = (a, b) => { const x = words(a), y = words(b); if (!x.size || !y.size) return R.clean(a) === R.clean(b); let n = 0; for (const w of x) if (y.has(w)) n++; return n / Math.max(x.size, y.size) >= 0.6; };
+    const sameEvent = (a, b) => (a.l && a.l === b.l) || alike(a.h, b.h);
+    function track(rows, t) {
+      const W = shift.who = shift.who || {}, T = shift.time = shift.time || {}, cur = {}, gone = shift.gone = shift.gone || [], cols = recipe.fields.links.cols.map(R.colIndex);
+      for (const r of rows) { if (r.extra) continue; const v = R.view(r.cells, recipe), h = R.clean(v.headline); if (h && R.clean(v.country)) cur[r.row] = { h: h.slice(0, 160), l: cols.map(i => R.clean((r.cells[i] || {}).text)).find(x => /^https?:/i.test(x)) || '' }; }
+      const lost = [], put = {}, moved = new Set();
+      for (const n of Object.keys(W)) {
+        const w = W[n], c = cur[n]; if (c && (sameEvent(w, c) || (!w.l && t - w.t < 600000))) { w.h = c.h; w.l = c.l || w.l; delete w.miss; continue; }
+        if (!w.miss) { w.miss = t; continue; } lost.push(n);
+      }
+      for (const n of lost) {
+        const w = W[n], m = Object.keys(cur).find(k => k !== n && !moved.has(k) && ((w.l && cur[k].l === w.l) || (!w.l && cur[k].h === w.h)) && (!W[k] || lost.includes(k)));
+        if (m) { moved.add(m); put[m] = { w: { h: cur[m].h, l: cur[m].l, t: w.t }, x: T[n] }; }
+        else gone.push({ row: +n, h: w.h, in: (T[n] || [0])[0], out: secs(w.miss), by: cur[n] ? 'replaced' : 'removed', ...(cur[n] ? { now: cur[n].h } : {}) });
+      }
+      for (const g of gone) if (g.by === 'replaced' && lost.includes(String(g.row)) && put[g.row] && g.now === put[g.row].w.h) { g.by = 'removed'; delete g.now; }   // the row below moved up: nothing was written over it
+      for (const n of lost) { const miss = W[n].miss; delete W[n]; delete T[n]; if (cur[n] && !put[n]) { W[n] = { ...cur[n], t: miss }; T[n] = [secs(miss), 0, '', 0]; } }
+      for (const m of Object.keys(put)) { W[m] = put[m].w; if (put[m].x) T[m] = put[m].x; }
+      for (const n of Object.keys(cur)) if (!W[n]) W[n] = { ...cur[n], t };
+      if (gone.length > 80) gone.splice(0, gone.length - 80);
+    }
+
     /** Counts for Dock's top strip. Numbers only, no names. */
     let statusSha = '', statusLast = '';
     let statusAt = 0;
@@ -267,7 +295,7 @@
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
         scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
-        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {} };
+        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [] };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
       if (text === statusLast && now() - statusAt < 5 * 60000) return;
@@ -320,7 +348,8 @@
         posted = 0;
         const t = now();
         shift.last = last;
-        for (const n of Object.keys(shift.time || {})) if (Number(n) > last) delete shift.time[n];
+        track(rows, t);
+        for (const n of Object.keys(shift.time || {})) if (Number(n) > last && !(shift.who || {})[n]) delete shift.time[n];
         for (const r of rows) {
           const v = R.view(r.cells, recipe);
           if (!r.extra && R.clean(v.headline) && R.clean(v.country)) posted++;   // a real event: half-filled rows (someone typing below) do not count
@@ -343,7 +372,7 @@
               const o = decide(v, {});
               if (o.result !== 'claim' && o.result !== 'mine') await removed(r.row, st);          // not one for Dock any more: take the old one off
               for (const k of Object.keys(st)) if (!['headline', 'label', 'mine', 'free', 'finished', 'extra'].includes(k)) delete st[k];
-              st.swapAt = t; if (shift.time && shift.time[r.row]) shift.time[r.row] = [secs(t), 0, '', shift.time[r.row][3]];
+              st.swapAt = t; if (shift.time && shift.time[r.row] && !(shift.who || {})[r.row]) shift.time[r.row] = [secs(t), 0, '', shift.time[r.row][3]];
               say('Row ' + r.row + ' now holds a different event: starting it afresh.', 'alert');
             }
           }

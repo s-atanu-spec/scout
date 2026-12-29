@@ -97,13 +97,13 @@
     // The uploader's comments on the rows Scribe pasted → status/uploads.json for Dock (done, handover, or a question).
     let lastMarks = '', marksAt = 0, marksSha = null;
     // Every numbered draft in the document, for the handover report: [first seen in the doc, uploaded at, colour, state, title], times in seconds. No names.
-    let all = null, allFor = '';
+    let all = null, allFor = '', gone = {};   // gone: drafts that were in the document and were deleted from it, as they last were, with the time
     const secs = t => Math.round(t / 1000);
     function whole(list, hs) {
-      const first = !all || allFor !== doc.name(); if (first) { all = {}; allFor = doc.name(); }   // one document, one table: picking another shift keeps its times
+      const first = !all || allFor !== doc.name(); if (first) { all = {}; gone = {}; allFor = doc.name(); }   // one document, one table: picking another shift keeps its times
       const here = new Set();
-      for (const h of hs) { if (!h.row) continue; here.add(h.row); const x = all[h.row] = all[h.row] || [first ? 0 : secs(now()), 0, '', '']; x[2] = h.colour === 'red' ? 'r' : h.colour === 'yellow' ? 'y' : ''; x[3] = ''; x[4] = String(h.title || '').slice(0, 180) || x[4] || ''; }
-      for (const n of Object.keys(all)) if (!here.has(n)) delete all[n];
+      for (const h of hs) { if (!h.row) continue; here.add(h.row); if (gone[h.row]) { if (!all[h.row]) all[h.row] = gone[h.row].slice(0, 5); delete gone[h.row]; } const x = all[h.row] = all[h.row] || [first ? 0 : secs(now()), 0, '', '']; x[2] = h.colour === 'red' ? 'r' : h.colour === 'yellow' ? 'y' : ''; x[3] = ''; x[4] = String(h.title || '').slice(0, 180) || x[4] || ''; }
+      if (here.size || Object.keys(all).length < 2) for (const n of Object.keys(all)) if (!here.has(n)) { const x = all[n]; gone[n] = [x[0], x[1], x[2], x[3], x[4] || '', secs(now())]; delete all[n]; }   // nothing at all readable is a failed reading, not an empty document
       const rank = { handover: 1, done: 2 };
       for (const c of list) {
         const m = markOf(c.text), b = blockOf(c), x = b.row && all[b.row]; if (!m || !x || !rank[m.state]) continue;
@@ -153,12 +153,12 @@
       const q = queue(); if (!q) return;
       if (marksSha === null) {
         const r = await q.read('status/uploads.json'); marksSha = r.found ? r.sha : undefined;
-        if (r.found && r.data && r.data.all && (r.data.doc ? r.data.doc === doc.name() : r.data.shift === shift)) { all = r.data.all; allFor = doc.name(); }     // Scribe was reopened: keep the times it had
+        if (r.found && r.data && r.data.all && (r.data.doc ? r.data.doc === doc.name() : r.data.shift === shift)) { all = r.data.all; gone = r.data.gone || {}; allFor = doc.name(); }     // Scribe was reopened: keep the times it had
       }
       const table = whole(list, hs);
-      const key = JSON.stringify([shift, Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort(), table]);
+      const key = JSON.stringify([shift, Object.entries(rows).map(([k, v]) => [k, v.state, v.note]).sort(), table, Object.keys(gone)]);
       if (key === lastMarks) return;
-      const data = { v: 1, shift, at: new Date(now()).toISOString(), doc: doc.name(), rows, all: table };
+      const data = { v: 1, shift, at: new Date(now()).toISOString(), doc: doc.name(), rows, all: table, gone };
       let r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks');
       if (r.error) { const c = await q.read('status/uploads.json'); marksSha = c.found ? c.sha : undefined; r = await q.save('status/uploads.json', data, marksSha, 'Scribe: uploader marks'); }
       if (!r.error) {
