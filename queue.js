@@ -66,10 +66,15 @@
       },
       /** Create a file only if it does not exist. Returns { created } or { exists } or { error }. */
       async create(path, data, message) {
-        const r = await call(path, { method: 'PUT', body: JSON.stringify({ message, content: b64encode(JSON.stringify(data, null, 2)) }) });
-        if (r.status === 201) return { created: true, sha: r.body.content && r.body.content.sha };
-        if (r.status === 422 || r.status === 409) return { exists: true };
-        return { error: r.error, status: r.status };
+        // 409: someone saved to the queue at the same moment and NOTHING was written. Wait a little and try again; only a file that can be read counts as "exists".
+        for (let n = 0; ; n++) {
+          const r = await call(path, { method: 'PUT', body: JSON.stringify({ message, content: b64encode(JSON.stringify(data, null, 2)) }) });
+          if (r.status === 201) return { created: true, sha: r.body.content && r.body.content.sha };
+          if (r.status !== 422 && r.status !== 409) return { error: r.error, status: r.status };
+          const c = await call(path); if (c.status === 200) return { exists: true, sha: c.body && c.body.sha };
+          if (n >= 5 || (c.status !== 404 && n >= 2)) return { error: r.error, status: r.status };
+          await new Promise(ok => setTimeout(ok, 400 * (n + 1) + Math.random() * 300));
+        }
       },
       /** Replace a file that exists (sha from read), or create it when sha is empty. */
       async save(path, data, sha, message) {
