@@ -334,12 +334,36 @@
     /** Counts for Dock's top strip. Numbers only, no names. */
     let statusSha = '', statusLast = '';
     let statusAt = 0;
+    /**
+     * Dock's switch Monitoring / Drafting / Both. Only monitoring: no claiming. Only a CHANGE of the switch does something, so your own press
+     * on Pause or Resume in Scout stands, and Dock never resumes what you paused yourself.
+     */
+    function followDock() {
+      if (!dock || !dock.mode || !(now() - Date.parse(dock.at) < 15 * 60000) || shift.dockMode === dock.mode) return;
+      const was = shift.dockMode; shift.dockMode = dock.mode;
+      if (dock.mode === 'mon' && !shift.paused) { shift.paused = true; shift.byDock = true; say('Dock is set to Monitoring: claiming is paused.'); }
+      else if (dock.mode !== 'mon' && was === 'mon' && shift.paused && shift.byDock) { shift.paused = false; shift.byDock = false; say('Dock drafts again: claiming goes on.'); }
+      save();
+    }
+    /** What stands in the sheet, for Dock's "in the sheet?" on the alert mails: row, headline, country, links. No names. Written only when it changed. */
+    let listAt = 0, listLast = '', listSha = null, older = [], olderAt = 0;
+    const short = u => String(u || '').trim().replace(/^https?:\/\/(www\.|m\.|amp\.)?/i, '').replace(/#(?!\/).*$/, '').replace(/[?&](utm_[^&]*|fbclid=[^&]*|gclid=[^&]*)/gi, '').replace(/[/?&]+$/, '').toLowerCase().slice(0, 300);
+    async function writeRows(rows, width) {
+      try {
+        const F = recipe.fields, H = R.colIndex(F.headline.cols[0]), C = R.colIndex(F.country.cols[0]), K = F.links.cols.map(R.colIndex), t = (cells, i) => R.clean((cells[i] || {}).text);
+        const line = r => { const L = K.map(i => (r.cells[i] || {}).link || t(r.cells, i)).filter(u => /^https?:/i.test(u)).slice(0, 4).map(short); return [r.row, t(r.cells, H).slice(0, 160), t(r.cells, C).slice(0, 60), L]; };
+        if (!olderAt || now() - olderAt > 15 * 60000) { const a = Math.max(2, shift.startRow - 150), b = shift.startRow - 1; older = b >= a ? (await sheet.readText(recipe.sheet, a, b, width)).map((cells, i) => line({ row: a + i, cells })).filter(x => x[1]) : []; olderAt = now(); }
+        const list = [...older, ...rows.filter(r => !r.extra).map(line).filter(x => x[1])].slice(-450), text = JSON.stringify(list); if (text === listLast) return;
+        const q = queue(); if (listSha === null) { const r = await q.read('status/rows.json'); listSha = r.found ? r.sha : ''; }
+        const r = await q.save('status/rows.json', { v: 1, at: new Date(now()).toISOString(), rows: list }, listSha || undefined, 'Scout: rows in the sheet'); if (r.saved || !r.error) { listSha = r.sha || null; listLast = text; listAt = now(); } else listSha = null;
+      } catch { listSha = null; /* the next check tries again; the shift goes on without it */ }
+    }
     async function writeStatus() {
       const q = queue(); if (!q || !q.save) return;
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
         scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
-        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [], adds: adds() };
+        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [], adds: adds(), paused: !!shift.paused, list: listAt };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
       if (text === statusLast && now() - statusAt < 5 * 60000) return;
@@ -362,7 +386,8 @@
       const mine = busySince;
       try {
         await refreshRecipe();
-        if (!dock) { const q0 = queue(), d0 = q0 && await q0.read('status/dock.json'); if (d0 && d0.found) dock = d0.data; }   // which Dock is running decides what it can take
+        { const q0 = queue(), d0 = q0 && await q0.read('status/dock.json'); if (d0 && d0.found) dock = d0.data; }   // which Dock is running decides what it can take; read before anything is claimed
+        followDock();
         const fields = recipe.fields;
         const width = R.width(recipe);
         last = await sheet.lastRow(recipe.sheet, fields.headline.cols[0], shift.startRow);
@@ -454,6 +479,7 @@
         }
         shift.checked = true;
         await markPasted(fields);
+        if (queue()) await writeRows(rows, width);
         await writeStatus();
         // Check again the moment the next waiting row finishes settling (not a minute later).
         clearTimeout(settleTimer);
@@ -461,9 +487,6 @@
           .map(x => x.firstSeen + (Number(recipe.ready.settleMinutes) || 0) * 60000 - now());
         const every = Math.max(0.5, Number(recipe.session.everyMinutes) || 1) * 60000;
         if (lefts.length && timer) { const soon = Math.max(1000, Math.min(...lefts) + 1500); if (soon < every) settleTimer = setTimeout(check, soon); }
-        // Dock's heartbeat: the time Dock last picked something up.
-        const q = queue();
-        if (q) { const d = await q.read('status/dock.json'); if (d.found) dock = d.data; }
         lastError = ''; sessFails = 0;
       } catch (e) {
         const msg = e && e.message || String(e);
@@ -563,7 +586,7 @@
       },
       dropRow(n) { if (!shift) return; shift.extra = extras().filter(x => x !== n); delete shift.rows[n]; if (shift.time2) delete shift.time2[n]; save(); say('Row ' + n + ' is no longer counted.'); onChange(); },
       get adds() { return adds(); }, setAdds(on) { store.set(ADDS, !!on); say(on ? 'Writes events approved in Dock into the sheet.' : 'No longer writes events from Dock.'); onChange(); if (on) listen(); },
-      pause(on) { if (shift) { shift.paused = on; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
+      pause(on) { if (shift) { shift.paused = on; shift.byDock = false; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
       end() {
         const text = summary();
         clearInterval(askTimer); clearInterval(timer); timer = null; clearTimeout(settleTimer);
