@@ -350,8 +350,8 @@
     const short = u => String(u || '').trim().replace(/^https?:\/\/(www\.|m\.|amp\.)?/i, '').replace(/#(?!\/).*$/, '').replace(/[?&](utm_[^&]*|fbclid=[^&]*|gclid=[^&]*)/gi, '').replace(/[/?&]+$/, '').toLowerCase().slice(0, 300);
     async function writeRows(rows, width) {
       try {
-        const F = recipe.fields, H = R.colIndex(F.headline.cols[0]), C = R.colIndex(F.country.cols[0]), K = F.links.cols.map(R.colIndex), t = (cells, i) => R.clean((cells[i] || {}).text);
-        const line = r => { const L = K.map(i => (r.cells[i] || {}).link || t(r.cells, i)).filter(u => /^https?:/i.test(u)).slice(0, 4).map(short); return [r.row, t(r.cells, H).slice(0, 160), t(r.cells, C).slice(0, 60), L]; };
+        const F = recipe.fields, H = R.colIndex(F.headline.cols[0]), C = R.colIndex(F.country.cols[0]), K = F.links.cols.map(R.colIndex), N = F.drafter && R.colIndex(F.drafter.cols[0]), Y = F.done && R.colIndex(F.done.cols[0]), t = (cells, i) => R.clean((cells[i] || {}).text);
+        const line = r => { const L = K.map(i => (r.cells[i] || {}).link || t(r.cells, i)).filter(u => /^https?:/i.test(u)).slice(0, 4).map(short); return [r.row, t(r.cells, H).slice(0, 160), t(r.cells, C).slice(0, 60), L, F.done && /^(yes|y|done)\b/i.test(t(r.cells, Y)) ? 2 : F.drafter && t(r.cells, N) ? 1 : 0]; };   // last one: 0 nobody has it, 1 somebody drafts it, 2 "Yes" stands there. No names
         if (!olderAt || now() - olderAt > 15 * 60000) { const a = Math.max(2, shift.startRow - 150), b = shift.startRow - 1; older = b >= a ? (await sheet.readText(recipe.sheet, a, b, width)).map((cells, i) => line({ row: a + i, cells })).filter(x => x[1]) : []; olderAt = now(); }
         const list = [...older, ...rows.filter(r => !r.extra).map(line).filter(x => x[1])].slice(-450), text = JSON.stringify(list); if (text === listLast) return;
         const q = queue(); if (listSha === null) { const r = await q.read('status/rows.json'); listSha = r.found ? r.sha : ''; }
