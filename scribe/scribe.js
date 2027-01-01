@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.5.5';
+  const VERSION = '0.5.6';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -159,7 +159,7 @@ const armed = (btn, text) => {
     const s = scribe;
     const st = $('status');
     if (s && s.problem) { st.className = 'pill bad'; st.textContent = '● Problem'; }
-    else if (s && s.running) { st.className = 'pill on'; st.textContent = '● Pasting'; }
+    else if (s && s.running) { st.className = 'pill on'; st.textContent = s.readOnly ? '● Only reading' : '● Pasting'; }
     else { st.className = 'pill'; st.textContent = 'Stopped'; }
     const info = s ? (settings().get('scribe:pasted') || {}) : {};
     const pastedHere = Object.entries(info).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
@@ -175,13 +175,18 @@ const armed = (btn, text) => {
     if (!conn.token) h += '<p class="small">Add the GitHub key below first.</p>';
     else if (s && s.running) {
       const newer = shifts.find(x => x > s.shift);
-      if (newer) h += '<div class="newer"><b>You are pasting an older shift. Newer one: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
-      h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
-        '<div class="row"><button class="primary grow" data-act="now">↻ Check now</button><button class="danger" data-act="stop">❚❚ Pause</button></div>' +
+      if (newer) h += '<div class="newer"><b>This document is set to an older shift. Newer one: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
+      if (s.readOnly) h += (s.waiting ? '<div class="newer"><b>' + s.waiting + (s.waiting === 1 ? ' approved draft waits.' : ' approved drafts wait.') + '</b><br><span class="small">Scribe only reads now. Press Start pasting to put ' + (s.waiting === 1 ? 'it' : 'them') + ' into this document.</span></div>' : '') +
+        '<p class="small muted">Only reading for the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Dock gets the drafts, the upload times, colours and questions of this document. Nothing is written into it.</p>' +
+        '<div class="row"><button class="grow" data-act="now">↻ Check now</button><button class="grow" data-act="paste">Start pasting</button></div>' +
+        '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>';
+      else h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
+        '<div class="row"><button class="primary grow" data-act="now">↻ Check now</button><button data-act="readonly">Only read</button><button class="danger" data-act="stop">❚❚ Pause</button></div>' +
         '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>';
     } else {
       h += '<label class="field">Shift (from Dock)<select id="shiftSel">' + (shifts.length ? shifts.map(x => '<option value="' + esc(x) + '">' + esc(C.shiftLabel(x)) + (x === shifts[0] ? ' · newest' : '') + '</option>').join('') : '<option value="">No approved drafts yet</option>') + '</select></label>' +
-        '<div class="row"><button class="primary big grow" data-act="start"' + (shifts.length ? '' : ' disabled') + '>Start pasting into this document</button><button data-act="refresh" title="Look for shifts again">↻</button></div>' +
+        '<div class="row"><button class="primary big grow" data-act="start"' + (shifts.length ? '' : ' disabled') + '>Start pasting into this document</button></div>' +
+        '<div class="row" style="margin-top:6px"><button class="grow" data-act="startread"' + (shifts.length ? '' : ' disabled') + '>Only read, for monitoring</button><button data-act="refresh" title="Look for shifts again">↻</button></div>' +
         (s && s.shift ? '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>' : '') +
         '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
     }
@@ -218,18 +223,20 @@ const armed = (btn, text) => {
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const act = b.dataset.act;
-    if (act === 'start') {
+    if (act === 'start' || act === 'startread') {
       const id = $('shiftSel').value; if (!id) return;
       store.set('scribe:shift:' + docAdapter.name(), id);
       clearInterval(timer); timer = setInterval(() => scribe.check(), 20000);
-      await scribe.start(id); toast('Pasting into this document');
+      const ro = act === 'startread'; store.set('scribe:read:' + docAdapter.name(), ro);
+      await scribe.start(id, { readOnly: ro }); toast(ro ? 'Only reading this document' : 'Pasting into this document');
     } else if (act === 'stop') { scribe.stop(); clearInterval(timer); }
+    else if (act === 'readonly' || act === 'paste') { const ro = act === 'readonly'; store.set('scribe:read:' + docAdapter.name(), ro); scribe.setReadOnly(ro); toast(ro ? 'Only reading now' : 'Pasting into this document'); }
     else if (act === 'now') { scribe.check(); loadShifts(); }
     else if (act === 'switch') {
       const id = b.dataset.id; if (!id) return;
-      scribe.stop(); store.set('scribe:shift:' + docAdapter.name(), id);
+      const ro = scribe.readOnly; scribe.stop(); store.set('scribe:shift:' + docAdapter.name(), id);
       clearInterval(timer); timer = setInterval(() => scribe.check(), 20000);
-      await scribe.start(id); toast('Now pasting the shift of ' + C.shiftLabel(id));
+      await scribe.start(id, { readOnly: ro }); toast((ro ? 'Now reading for the shift of ' : 'Now pasting the shift of ') + C.shiftLabel(id));
     }
     else if (act === 'refresh') loadShifts();
     else if (act === 'ptab') { listTab = b.dataset.v; render(); }
@@ -262,7 +269,7 @@ const armed = (btn, text) => {
     loadShifts().then(() => {
       // Reopened in the same document during a shift: carry on where it stopped.
       const saved = store.get('scribe:shift:' + docAdapter.name());
-      if (saved && shifts[0] === saved) { timer = setInterval(() => scribe.check(), 20000); scribe.start(saved); }
+      if (saved && shifts[0] === saved) { timer = setInterval(() => scribe.check(), 20000); scribe.start(saved, { readOnly: store.get('scribe:read:' + docAdapter.name()) === true }); }
     });
   });
 })();

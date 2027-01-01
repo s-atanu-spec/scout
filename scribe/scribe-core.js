@@ -62,7 +62,7 @@
   }
 
   function createScribe({ doc, queue, now = () => Date.now(), onChange = () => {} }) {
-    let running = false, shift = null, busy = false, lastCheck = 0, problem = '';
+    let running = false, readOnly = false, shift = null, busy = false, lastCheck = 0, problem = '';
     let waiting = 0, live = '';
     const log = [];
     const say = (text, kind = 'info') => { log.unshift({ at: now(), text, kind }); if (log.length > 200) log.length = 200; };
@@ -87,7 +87,7 @@
       lastBeat = now();
       try {
         if (beatSha === null) { const r = await q.read('status/scribe.json'); beatSha = r.found ? r.sha : undefined; }
-        const data = { v: 1, at: new Date(now()).toISOString(), running, shift: shift || null, waiting, doc: doc.name() };
+        const data = { v: 1, at: new Date(now()).toISOString(), running, readOnly, shift: shift || null, waiting, doc: doc.name() };
         let r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive');
         if (r.error) { const c = await q.read('status/scribe.json'); beatSha = c.found ? c.sha : undefined; r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive'); }
         if (!r.error) beatSha = r.sha || beatSha;
@@ -182,7 +182,7 @@
         const todo = a.items.filter(x => x.name.endsWith('.json') && !done.has(x.name)).map(x => x.name).sort();
         waiting = todo.length;
         for (const name of todo) {
-          if (!running) break;
+          if (!running || readOnly) break;                // reading only: nothing is written into the document, approved drafts wait
           const r = await q.read('approved/' + shift + '/' + name);
           if (r.error || !r.found) { problem = 'Could not read ' + name + ': ' + (r.error || 'missing'); break; }
           const d = r.data || {};
@@ -218,10 +218,12 @@
 
     return {
       shifts, check, clean, watchUploads, totals,
-      start(id) { setTimeout(() => beat(true), 0); shift = id; running = true; say('Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
+      start(id, opts) { setTimeout(() => beat(true), 0); shift = id; running = true; readOnly = !!(opts && opts.readOnly); say(readOnly ? 'Only reading this document for the shift of ' + shiftLabel(id) + '. Nothing is pasted.' : 'Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
+      /** Switch between pasting and only reading without stopping. */
+      setReadOnly(on) { if (!running || readOnly === !!on) return; readOnly = !!on; setTimeout(() => beat(true), 0); say(readOnly ? 'Only reading from now on. Approved drafts wait.' : 'Pasting again.'); onChange(); return check(); },
       stop() { running = false; setTimeout(() => beat(true), 0); say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
       end() { setTimeout(() => beat(true), 0); running = false; const was = shift; shift = null; waiting = 0; problem = ''; log.length = 0; if (was) say('Shift of ' + shiftLabel(was) + ' ended. Pick the next shift when it starts.'); onChange(); },
-      get running() { return running; }, get shift() { return shift; }, get log() { return log; },
+      get running() { return running; }, get readOnly() { return readOnly; }, get shift() { return shift; }, get log() { return log; },
       get waiting() { return waiting; }, get problem() { return problem; }, get lastCheck() { return lastCheck; },
     };
   }
