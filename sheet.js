@@ -144,6 +144,38 @@ function fullLink(h, text) {
       });
     }
 
+    /**
+     * Put one new event in the first free row below the last one. d: { cols, name, values: { field: text }, links, force }.
+     * Free = nothing in the event's own cells. Name, source and date may be filled in ahead (monitors drag them down), but then the
+     * name must be yours. Nothing that stands in a cell is ever written over. The row is read back before it counts as written.
+     */
+    async function addRow(sheetName, from, d) {
+      const C = d.cols, last = await lastRow(sheetName, C.headline, from), col = R.colIndex, W = Math.max(...Object.values(C).flat().map(col)) + 1;
+      const plain = u => String(u || '').trim().replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#]?(utm_[^&]*&?)+$/i, '').replace(/\/+$/, '').toLowerCase();
+      const back = Math.max(2, last - 400), old = last >= 2 ? await readText(sheetName, back, last, W) : [], mine = d.links.map(plain);
+      if (!d.force) for (let i = old.length - 1; i >= 0; i--) if (C.links.some(c => { const t = plain((old[i][col(c)] || {}).text); return t && mine.includes(t); })) return { ok: false, reason: 'exists', row: back + i };
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName), N = 30, block = ws.getRangeByIndexes(last, 0, N, W);
+        block.load('text'); await ctx.sync();
+        const t = (i, c) => R.clean((block.text[i] || [])[col(c)]), own = [C.country, C.region, C.eventDate, C.type, C.headline, ...C.links, C.label, C.drafter, C.done], me = R.clean(d.name).toLowerCase();
+        let at = -1; for (let i = 0; i < N && at < 0; i++) if (own.every(c => !t(i, c)) && (!t(i, C.analyst) || t(i, C.analyst).toLowerCase() === me)) at = i;
+        if (at < 0) return { ok: false, reason: 'No free row was found below row ' + last + '.' };
+        const row = last + 1 + at, cell = c => ws.getRange(c + row), safe = v => /^[=+\-@']/.test(v) ? "'" + v : v, above = f => { const a = ws.getRange(C[f] + last); a.load('numberFormat'); return a; };
+        const dates = { date: above('date'), eventDate: above('eventDate') }; await ctx.sync();
+        const put = (f, v) => { cell(C[f]).values = [[typeof v === 'number' ? v : safe(v)]]; };
+        const day = (f, v) => { if (!v) return; const nf = (dates[f].numberFormat || [['']])[0][0]; cell(C[f]).numberFormat = [[/[dmy]/i.test(nf) ? nf : 'mm-dd-yy']]; put(f, v); };
+        if (!t(at, C.analyst)) put('analyst', d.name); if (!t(at, C.source)) put('source', d.values.source); if (!t(at, C.date)) day('date', d.values.date);
+        put('country', d.values.country); if (d.values.region) put('region', d.values.region); day('eventDate', d.values.eventDate); put('type', d.values.type); put('label', d.values.label);
+        d.links.slice(0, C.links.length).forEach((u, i) => { cell(C.links[i]).values = [[u]]; });
+        put('headline', d.values.headline);                                  // last: a row without a headline is not an event yet
+        await ctx.sync();
+        try { d.links.slice(0, C.links.length).forEach((u, i) => { cell(C.links[i]).hyperlink = { address: u, textToDisplay: u }; }); await ctx.sync(); } catch { /* the address stands there as text */ }
+        const see = ws.getRangeByIndexes(row - 1, 0, 1, W); see.load('text'); await ctx.sync();
+        const s = c => R.clean(see.text[0][col(c)]);
+        return s(C.headline) === R.clean(d.values.headline) && s(C.country) === R.clean(d.values.country) ? { ok: true, row } : { ok: false, reason: 'Row ' + row + ' does not show what was written. Please look at it.', row };
+      });
+    }
+
     async function sheetNames() {
       return run(async ctx => {
         const s = ctx.workbook.worksheets; s.load('items/name');
@@ -152,7 +184,7 @@ function fullLink(h, text) {
       });
     }
 
-    return { lastRow, readText, readDetails, claim, markDone, sheetNames };
+    return { lastRow, readText, readDetails, claim, markDone, addRow, sheetNames };
   }
 
   const api = { createSheet };
