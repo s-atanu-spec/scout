@@ -305,19 +305,24 @@
           if (now() - Number(m[1]) > 10 * 60000) out = { ok: false, reason: 'late' };
           else {
             const r = await q.read('addrows/' + f); if (r.error || !r.found) continue;
-            const d = r.data || {}, F = recipe.fields, one = k => F[k].cols[0], text = k => R.clean(d[k]).slice(0, 400), links = (Array.isArray(d.links) ? d.links : []).map(u => String(u).trim()).filter(u => /^https?:\/\/\S+$/i.test(u)).slice(0, 3), type = text('type');
-            if (!text('country') || !text('headline') || !links.length || !(type === 'New' || /^[A-Z]{2,4}-\d{8}-\d{1,6}-[A-Z]{2}$/.test(type)) || !/^(NORMAL|MODERATE|PRIORITY|HIGH PRIORITY)$/.test(text('label'))) out = { ok: false, reason: 'Something is missing in this event.' };
+            const d = r.data || {}, F = recipe.fields, one = k => F[k].cols[0], text = k => R.clean(d[k]).slice(0, 400), links = (Array.isArray(d.links) ? d.links : []).map(u => String(u).trim()).filter(u => /^https?:\/\/\S+$/i.test(u)).slice(0, 12), type = text('type'), C = { analyst: one('analyst'), source: one('source'), date: one('date'), country: one('country'), region: one('region'), eventDate: F.eventdate ? one('eventdate') : 'F', type: one('type'), headline: one('headline'), links: F.mainLinks.cols.slice(0, 3), label: one('label'), drafter: one('drafter'), done: one('done') };
+            if (d.kind === 'link') {                                          // new links for a row that is there already
+              if (!(Number.isInteger(d.row) && d.row > 1) || !text('headline') || !links.length) out = { ok: false, reason: 'Something is missing in this link.' };
+              else try { out = await sheet.addLinks(recipe.sheet, shift.startRow, { cols: C, row: d.row, headline: d.headline, links }); } catch (e) { const t = e && e.message || String(e); if (/cell[- ]?edit|edit mode|editing mode/i.test(t + ' ' + (e && e.code || ''))) return n; out = { ok: false, reason: 'Excel: ' + t.slice(0, 160) }; }
+              if (out.ok) out.link = true;
+            }
+            else if (!text('country') || !text('headline') || !links.length || !(type === 'New' || /^[A-Z]{2,4}-\d{8}-\d{1,6}-[A-Z]{2}$/.test(type)) || !/^(NORMAL|MODERATE|PRIORITY|HIGH PRIORITY)$/.test(text('label'))) out = { ok: false, reason: 'Something is missing in this event.' };
             else {
-              const cols = { analyst: one('analyst'), source: one('source'), date: one('date'), country: one('country'), region: one('region'), eventDate: F.eventdate ? one('eventdate') : 'F', type: one('type'), headline: one('headline'), links: F.mainLinks.cols.slice(0, 3), label: one('label'), drafter: one('drafter'), done: one('done') };
+              const cols = C;
               A[f] = { at: now() }; save();                                   // started: never a second time, whatever happens now
               try { out = await sheet.addRow(recipe.sheet, shift.startRow, { cols, name: shift.me, links, force: d.force === true, values: { source: text('source') || 'Meltwater', date: serial(today()), country: text('country'), region: text('region'), eventDate: serial(d.eventDate) || serial(today()), type, headline: text('headline'), label: text('label') } }); }
               catch (e) { const t = e && e.message || String(e); if (/cell[- ]?edit|edit mode|editing mode/i.test(t + ' ' + (e && e.code || ''))) { delete A[f]; save(); return n; } out = { ok: false, reason: 'Excel: ' + t.slice(0, 160) }; }
             }
           }
-          A[f] = { at: now(), out, head: out.ok ? R.clean((await q.read('addrows/' + f)).data?.headline) : '' }; save();
+          A[f] = { at: now(), out, head: out.ok && !out.link ? R.clean((await q.read('addrows/' + f)).data?.headline) : '' }; save();
         }
-        const c = await q.create('addrows/' + f.replace('.json', '-done.json'), { v: 1, ...out, at: new Date(now()).toISOString() }, 'Scout: ' + (out.ok ? 'row ' + out.row + ' written' : 'row not written'));
-        if (c.error) continue; n++; say(out.ok ? 'Row ' + out.row + ' written from Dock\'s Monitoring page.' : out.reason === 'exists' ? 'Not written: the link is already in row ' + out.row + '.' : 'Not written from Dock: ' + out.reason, out.ok ? 'sent' : 'info');
+        const c = await q.create('addrows/' + f.replace('.json', '-done.json'), { v: 1, ...out, at: new Date(now()).toISOString() }, 'Scout: ' + (out.ok ? 'row ' + out.row + (out.link ? ' has a new link' : ' written') : 'row not written'));
+        if (c.error) continue; n++; say(out.ok && out.link ? 'New link in row ' + out.row + ', green.' : out.ok ? 'Row ' + out.row + ' written from Dock\'s Monitoring page.' : out.reason === 'exists' ? 'Not written: the link is already in row ' + out.row + '.' : 'Not written from Dock: ' + out.reason, out.ok ? 'sent' : 'info');
       }
       for (const k of Object.keys(A)) if (now() - A[k].at > 24 * 36e5) delete A[k];
       return n;
@@ -363,7 +368,7 @@
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
         scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
-        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [], adds: adds(), paused: !!(shift.paused || shift.readOnly), readOnly: !!shift.readOnly, list: listAt };
+        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [], adds: adds(), links: 1, paused: !!(shift.paused || shift.readOnly), readOnly: !!shift.readOnly, list: listAt };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
       if (text === statusLast && now() - statusAt < 5 * 60000) return;

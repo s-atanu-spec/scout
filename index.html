@@ -26,7 +26,7 @@
   <!-- Loader: always asks for the newest build (no cache), so updates show at once in Excel and Word. -->
   <script>
   (function () {
-    var css = ["style.css"], js = ["recipe.js", "queue.js", "sheet.js", "engine.js", "ui.js"];
+    var css = ["style.css"], js = ["steady.js", "recipe.js", "queue.js", "sheet.js", "engine.js", "ui.js"];
     function go(v) {
       css.forEach(function (h) { var l = document.createElement("link"); l.rel = "stylesheet"; l.href = h + "?v=" + v; document.head.appendChild(l); });
       js.forEach(function (s) { var e = document.createElement("script"); e.src = s + "?v=" + v; e.async = false; document.body.appendChild(e); });

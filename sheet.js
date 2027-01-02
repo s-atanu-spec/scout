@@ -166,13 +166,46 @@ function fullLink(h, text) {
         const day = (f, v) => { if (!v) return; const nf = (dates[f].numberFormat || [['']])[0][0]; cell(C[f]).numberFormat = [[/[dmy]/i.test(nf) ? nf : 'mm-dd-yy']]; put(f, v); };
         if (!t(at, C.analyst)) put('analyst', d.name); if (!t(at, C.source)) put('source', d.values.source); if (!t(at, C.date)) day('date', d.values.date);
         put('country', d.values.country); if (d.values.region) put('region', d.values.region); day('eventDate', d.values.eventDate); put('type', d.values.type); put('label', d.values.label);
-        d.links.slice(0, C.links.length).forEach((u, i) => { cell(C.links[i]).values = [[u]]; });
+        const spots = [...C.links, ...(d.links.length > C.links.length ? await beyond(ctx, ws, C, row, d.links.length - C.links.length) : [])], L = d.links.slice(0, spots.length);
+        L.forEach((u, i) => { cell(spots[i]).values = [[u]]; });
         put('headline', d.values.headline);                                  // last: a row without a headline is not an event yet
         await ctx.sync();
-        try { d.links.slice(0, C.links.length).forEach((u, i) => { cell(C.links[i]).hyperlink = { address: u, textToDisplay: u }; }); await ctx.sync(); } catch { /* the address stands there as text */ }
+        try { L.forEach((u, i) => { cell(spots[i]).hyperlink = { address: u, textToDisplay: u }; }); await ctx.sync(); } catch { /* the address stands there as text */ }
+        await paint(ctx, cell(C.label), d.values.label);
         const see = ws.getRangeByIndexes(row - 1, 0, 1, W); see.load('text'); await ctx.sync();
         const s = c => R.clean(see.text[0][col(c)]);
         return s(C.headline) === R.clean(d.values.headline) && s(C.country) === R.clean(d.values.country) ? { ok: true, row } : { ok: false, reason: 'Row ' + row + ' does not show what was written. Please look at it.', row };
+      });
+    }
+
+    const STATUS = { 'HIGH PRIORITY': ['#FF0000', '#FFFFFF'], PRIORITY: ['#FFA500', '#000000'], MODERATE: ['#FFFF00', '#000000'], NORMAL: ['#00B050', '#FFFFFF'] };   // as the December sheet coloured them by itself
+    /** The colour of the status cell. Where the sheet has its own rule for it, that one does it. */
+    async function paint(ctx, cell, label) {
+      const c = STATUS[String(label || '').trim().toUpperCase()]; if (!c) return;
+      try { const n = cell.conditionalFormats.getCount(); await ctx.sync(); if (n.value > 0) return; cell.format.fill.color = c[0]; cell.format.font.color = c[1]; await ctx.sync(); } catch { /* no colour, the row stands */ }
+    }
+    /** Where a fourth link goes: from column O on, the first columns without a heading (in the sheets of 2026 that is Q, R, S). Only empty cells. */
+    async function beyond(ctx, ws, C, row, n) {
+      const a = Math.max(R.colIndex('O'), ...[C.label, C.drafter, C.done].map(c => R.colIndex(c) + 1)), N = 12, head = ws.getRangeByIndexes(0, a, 1, N), line = ws.getRangeByIndexes(row - 1, a, 1, N); head.load('text'); line.load('text,formulas'); await ctx.sync();
+      const out = []; for (let i = 0; i < N && out.length < n; i++) if (!R.clean(head.text[0][i]) && !R.clean(line.text[0][i]) && !String(line.formulas[0][i] ?? '').trim()) { let k = a + i + 1, s = ''; while (k > 0) { s = String.fromCharCode(65 + (k - 1) % 26) + s; k = Math.floor((k - 1) / 26); } out.push(s); }
+      return out;
+    }
+    /**
+     * New links for a row that stands in the sheet: the next free link cells beside the first one, marked green. Only while "Yes" does not stand
+     * there, only when the headline is still the same, and never over anything.
+     */
+    async function addLinks(sheetName, from, d) {
+      const C = d.cols, col = R.colIndex, plain = u => String(u || '').trim().replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#]?(utm_[^&]*&?)+$/i, '').replace(/\/+$/, '').toLowerCase();
+      return run(async ctx => {
+        const ws = ctx.workbook.worksheets.getItem(sheetName), read = async r => { const g = ws.getRangeByIndexes(r - 1, 0, 1, 26); g.load('text,formulas'); await ctx.sync(); return g; }, same = g => R.clean(g.text[0][col(C.headline)]) === R.clean(d.headline);
+        let row = d.row, g = await read(row);
+        if (!same(g)) { const last = await lastRow(sheetName, C.headline, from), a = Math.max(2, from - 150), all = await readText(sheetName, a, last, col(C.headline) + 1), k = all.map((r, i) => R.clean((r[col(C.headline)] || {}).text) === R.clean(d.headline) ? a + i : 0).filter(Boolean); if (k.length !== 1) return { ok: false, reason: 'The row was not found again. Its headline has changed.' }; row = k[0]; g = await read(row); if (!same(g)) return { ok: false, reason: 'The row has just moved.' }; }
+        if (/^yes$/i.test(R.clean(g.text[0][col(C.done)]))) return { ok: false, reason: 'written', row };
+        const have = g.text[0].map(plain), L = d.links.filter(u => !have.includes(plain(u))); if (!L.length) return { ok: true, row, added: 0 };
+        const free = C.links.filter(c => !R.clean(g.text[0][col(c)]) && !String(g.formulas[0][col(c)] ?? '').trim()), spots = [...free, ...(L.length > free.length ? await beyond(ctx, ws, C, row, L.length - free.length) : [])]; if (spots.length < L.length) return { ok: false, reason: 'No free cell for the link in row ' + row + '.', row };
+        L.forEach((u, i) => { ws.getRange(spots[i] + row).values = [[u]]; }); await ctx.sync();
+        try { L.forEach((u, i) => { const c = ws.getRange(spots[i] + row); c.hyperlink = { address: u, textToDisplay: u }; c.format.fill.color = '#92D050'; }); await ctx.sync(); } catch { /* the address stands there as text */ }
+        const see = await read(row); return L.every(u => see.text[0].map(plain).includes(plain(u))) ? { ok: true, row, added: L.length, cells: spots.slice(0, L.length) } : { ok: false, reason: 'Row ' + row + ' does not show the link. Please look at it.', row };
       });
     }
 
@@ -184,7 +217,7 @@ function fullLink(h, text) {
       });
     }
 
-    return { lastRow, readText, readDetails, claim, markDone, addRow, sheetNames };
+    return { lastRow, readText, readDetails, claim, markDone, addRow, addLinks, sheetNames };
   }
 
   const api = { createSheet };

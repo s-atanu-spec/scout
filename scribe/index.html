@@ -21,7 +21,7 @@
   <!-- Loader: always asks for the newest build (no cache), so updates show at once in Excel and Word. -->
   <script>
   (function () {
-    var css = ["../style.css", "scribe.css"], js = ["../queue.js", "scribe-core.js", "scribe.js"];
+    var css = ["../style.css", "scribe.css"], js = ["../steady.js", "../queue.js", "scribe-core.js", "scribe.js"];
     function go(v) {
       css.forEach(function (h) { var l = document.createElement("link"); l.rel = "stylesheet"; l.href = h + "?v=" + v; document.head.appendChild(l); });
       js.forEach(function (s) { var e = document.createElement("script"); e.src = s + "?v=" + v; e.async = false; document.body.appendChild(e); });
