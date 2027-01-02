@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.5.6';
+  const VERSION = '0.5.7';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -187,6 +187,7 @@ const armed = (btn, text) => {
       h += '<label class="field">Shift (from Dock)<select id="shiftSel">' + (shifts.length ? shifts.map(x => '<option value="' + esc(x) + '">' + esc(C.shiftLabel(x)) + (x === shifts[0] ? ' · newest' : '') + '</option>').join('') : '<option value="">No approved drafts yet</option>') + '</select></label>' +
         '<div class="row"><button class="primary big grow" data-act="start"' + (shifts.length ? '' : ' disabled') + '>Start pasting into this document</button></div>' +
         '<div class="row" style="margin-top:6px"><button class="grow" data-act="startread"' + (shifts.length ? '' : ' disabled') + '>Only read, for monitoring</button><button data-act="refresh" title="Look for shifts again">↻</button></div>' +
+        (shifts.length ? '' : '<p class="small">Both buttons are grey until there is a shift. Start the shift in Dock, then press ↻.</p>') +
         (s && s.shift ? '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>' : '') +
         '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
     }

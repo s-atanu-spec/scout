@@ -6,7 +6,7 @@
 (function () {
   'use strict';
   const R = window.ScoutRecipe, Q = window.ScoutQueue, S = window.ScoutSheet, E = window.ScoutEngine;
-  const VERSION = '1.1.19';
+  const VERSION = '1.1.20';
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -101,6 +101,7 @@
     if (engine.problems.size) { s.className = 'pill bad'; s.textContent = '● Needs attention'; return; }
     if (!engine.shift) { s.className = 'pill'; s.textContent = 'Off shift'; return; }
     if (!running) { s.className = 'pill paused'; s.textContent = 'Shift saved'; return; }
+    if (engine.shift.readOnly || engine.shift.byDock) { s.className = 'pill on'; s.textContent = '● Only reading'; return; }
     if (engine.shift.paused) { s.className = 'pill paused'; s.textContent = 'Paused'; return; }
     s.className = 'pill on'; s.textContent = '● On shift · row ' + engine.shift.startRow + '+';
   }
@@ -194,8 +195,9 @@
         </div>
         <div class="list">${shown.length ? shown.slice(0, 80).map(([n2, st]) => itemHtml(n2, st)).join('') : '<p class="item muted">Nothing here yet.</p>'}</div>
       </section>
+      ${sh.readOnly ? '<div class="soft">Only reading. Scout takes no row for you. Events you approve in Dock are ' + (engine.adds ? 'still written into the sheet.' : 'not written, that switch is off.') + '</div>' : sh.byDock ? '<div class="soft">Only reading, because Dock is set to Monitoring. Scout takes no row for you.</div>' : ''}
       <div class="actbar"><div class="row">
-        <button class="grow primary" data-act="pause">${sh.paused ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px"><path d="M3 1.8v8.4L10 6z" fill="currentColor"/></svg> Resume claiming' : '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px"><rect x="2" y="1.5" width="2.6" height="9" rx="1" fill="currentColor"/><rect x="7.4" y="1.5" width="2.6" height="9" rx="1" fill="currentColor"/></svg> Pause (break)'}</button>
+        ${sh.readOnly ? '<button class="grow primary" data-act="readonly">Start claiming rows</button>' : `<button class="grow" data-act="readonly">Only read</button>        <button class="grow primary" data-act="pause">${sh.paused ? '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px"><path d="M3 1.8v8.4L10 6z" fill="currentColor"/></svg> Resume claiming' : '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="vertical-align:-1px"><rect x="2" y="1.5" width="2.6" height="9" rx="1" fill="currentColor"/><rect x="7.4" y="1.5" width="2.6" height="9" rx="1" fill="currentColor"/></svg> Pause (break)'}</button>`}
         <button class="grow danger" data-act="end">${endArmed ? 'Tap again to end' : 'End shift'}</button>
       </div>
       <p class="small faint" style="text-align:center">Keep this pane and the Excel tab open. Other windows can be in front.</p></div>`;
@@ -222,6 +224,8 @@
         </div>
         ${suggestRow ? `<div class="soft">Last filled row is <b>${suggestRow - 1}</b>, so ${suggestRow} is the next new one.</div>` : ''}
         <button class="primary big" data-act="start">Start shift</button>
+        <button data-act="startread">Only read, for monitoring</button>
+        <p class="small muted">Only read: Dock sees the rows, Scout takes none for you. Events you approve in Dock are still written if that switch is on.</p>
       </section>
       <section class="card">
         <div class="row"><h2 class="grow">Recipe: ${esc(engine.recipe.name)} <span class="faint small">v${esc(engine.recipe.version)}</span></h2><button class="link" data-act="tab" data-v="recipe">Edit</button></div>
@@ -357,7 +361,7 @@
       case 'filter': filter = v; render(); break;
       case 'add-row': { const e = engine.addRow(parseInt($('earlier').value, 10)); if (e) return toast(e); earlier = ''; render(); toast('Added. Your start row stays the same.'); break; }
       case 'drop-row': engine.dropRow(Number(v)); render(); break;
-      case 'start': {
+      case 'start': case 'startread': {
         unlockAudio();
         const row = parseInt($('startRow').value, 10), me = R.clean($('me').value);
         if (!(row >= 2)) return toast('Enter a start row of 2 or more.');
@@ -367,13 +371,14 @@
           if (!names.includes(engine.recipe.sheet)) return toast('Sheet "' + engine.recipe.sheet + '" not found in this workbook.');
         } catch (e) { return toast('Could not read the workbook: ' + e.message); }
         store.set('scout:me', me);
-        engine.start(row, me); running = true; showSummary = false; render();
+        engine.start(row, me, { readOnly: name === 'startread' }); running = true; showSummary = false; render();
         if (!conn.token) toast('Shift started. Add your GitHub key so claimed rows can be sent.');
         break;
       }
       case 'resume': unlockAudio(); engine.resume(); running = true; render(); break;
       case 'retry': unlockAudio(); engine.check(); break;
       case 'adds': engine.setAdds(!engine.adds); render(); break;
+      case 'readonly': engine.setReadOnly(!engine.shift.readOnly); render(); toast(engine.shift.readOnly ? 'Only reading now' : 'Claiming rows again'); break;
       case 'pause': engine.pause(!engine.shift.paused); render(); break;
       case 'end':
         if (!endArmed) { endArmed = true; render(); setTimeout(() => { endArmed = false; if (tab === 'shift') render(); }, 4000); return; }

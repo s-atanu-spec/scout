@@ -220,7 +220,7 @@
 
     /** Scribe pasted a draft into the shift doc: write "Yes" in the done column. */
     async function markPasted(fields) {
-      const q = queue(); if (!q || !fields.done || !sheet.markDone) return;
+      const q = queue(); if (!q || !fields.done || !sheet.markDone || shift.readOnly) return;
       const top = await q.list('pasted'); if (top.error) return;
       shift.pasted = shift.pasted || {};
       const dirs = top.items.filter(x => x.type === 'dir').map(x => x.name).sort().slice(-2);
@@ -363,7 +363,7 @@
       const c = counts();
       const data = { posted: c.posted, mine: c.mineTotal, done: c.finished, working: Math.max(0, c.mineTotal - c.finished),
         scout: c.scout, manual: c.manual, others: c.others, open: c.open, range: 'rows ' + shift.startRow + '–' + Math.max(last, shift.startRow) + (extras().length ? ' and ' + extras().join(', ') : ''),
-        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [], adds: adds(), paused: !!shift.paused, list: listAt };
+        problem: lastError ? 'Check failed: ' + lastError : '', from: secs(shift.startedAt), rows: shift.time || {}, extra: shift.time2 || {}, gone: shift.gone || [], adds: adds(), paused: !!(shift.paused || shift.readOnly), readOnly: !!shift.readOnly, list: listAt };
       const text = JSON.stringify(data);
       // Write when something changed, and at least every 5 minutes as a sign of life for Dock.
       if (text === statusLast && now() - statusAt < 5 * 60000) return;
@@ -458,7 +458,7 @@
           if (outcome.result === 'claim' || outcome.result === 'mine') {
             // A row that was someone else's a minute ago: read its colour and links before claiming.
             if (!detailed.has(r.row)) { st.status = 'open'; st.reason = 'Changed; checking again'; continue; }
-            if (shift.paused) { st.status = 'paused'; st.reason = 'Paused: not claiming'; continue; }
+            if (shift.paused || shift.readOnly) { st.status = 'paused'; st.reason = shift.readOnly ? 'Only reading: not claimed' : 'Paused: not claiming'; continue; }
             if (outcome.result === 'claim') {
               const c = await sheet.claim(recipe.sheet, r.row, fields.drafter.cols[0], fields.headline.cols[0], v.headline, shift.me);
               if (!c.ok) { st.status = c.taken ? 'others' : 'open'; st.reason = c.reason; say('Row ' + r.row + ': ' + c.reason, c.taken ? 'info' : 'problem'); continue; }
@@ -563,9 +563,9 @@
       get log() { return log; }, get problems() { return problems; }, get lastCheck() { return lastCheck; },
       get dock() { return dock; }, get busy() { return busy; }, get lastRow() { return last; },
       counts, summary, check, refreshRecipe,
-      start(startRow, me) {
-        shift = { startRow, me, startedAt: now(), paused: false, rows: {} };
-        posted = 0; last = 0; save(); say('Shift started at row ' + startRow + ' as ' + me + '.');
+      start(startRow, me, opts) {
+        shift = { startRow, me, startedAt: now(), paused: false, readOnly: !!(opts && opts.readOnly), rows: {} };
+        posted = 0; last = 0; save(); say('Shift started at row ' + startRow + ' as ' + me + '.' + (shift.readOnly ? ' Only reading: no row is claimed.' : ''));
         this.resume();
       },
       resume() {
@@ -586,6 +586,8 @@
       },
       dropRow(n) { if (!shift) return; shift.extra = extras().filter(x => x !== n); delete shift.rows[n]; if (shift.time2) delete shift.time2[n]; save(); say('Row ' + n + ' is no longer counted.'); onChange(); },
       get adds() { return adds(); }, setAdds(on) { store.set(ADDS, !!on); say(on ? 'Writes events approved in Dock into the sheet.' : 'No longer writes events from Dock.'); onChange(); if (on) listen(); },
+      /** Chosen by hand, for monitoring: no name and no "Yes" is written. Dock's switch does not undo it. */
+      setReadOnly(on) { if (!shift || !!shift.readOnly === !!on) return; shift.readOnly = !!on; if (!on) { shift.paused = false; shift.byDock = false; } save(); say(on ? 'Only reading from now on: no row is claimed.' : 'Claiming rows again.'); onChange(); check(); },
       pause(on) { if (shift) { shift.paused = on; shift.byDock = false; save(); say(on ? 'Paused: Scout keeps counting but does not claim.' : 'Resumed claiming.'); onChange(); } },
       end() {
         const text = summary();
