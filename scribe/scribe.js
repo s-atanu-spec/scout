@@ -1,7 +1,7 @@
 /* Scribe 0.1 - Word pane. Talks to Word (append at the end) and to the GitHub queue. */
 (function () {
   'use strict';
-  const VERSION = '0.5.8';
+  const VERSION = '0.5.9';
   const Q = window.ScoutQueue, C = window.ScribeCore;
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -79,6 +79,19 @@ const armed = (btn, text) => {
           else if (/^Description:/.test(t)) cur.colours.push(h);
         }
         return out.map(x => ({ row: x.row, title: x.title, colour: ScribeCore.colourOf(x.colours) }));
+      });
+    },
+    /** One new line for each link, right under the last link of that #row, green. Read back before it counts as done. */
+    async putLinks(row, links) {
+      return Word.run(async ctx => {
+        const read = async () => { const ps = ctx.document.body.paragraphs; ps.load('items/text'); await ctx.sync(); return ps.items; };
+        const items = await read(), s = C.spotFor(items.map(p => p.text), row); if (s.reason) return { ok: false, reason: s.reason };
+        const L = links.filter((u, i) => !s.have.includes(C.bareUrl(u)) && links.indexOf(u) === i); if (!L.length) return { ok: true, added: 0 };
+        let p = items[s.at];
+        for (const u of L) { p = p.insertParagraph(u, 'After'); p.font.bold = true; p.spaceAfter = 0; p.spaceBefore = 0; p.font.highlightColor = '#00FF00'; }
+        await ctx.sync();
+        try { let k = items[s.at]; for (const u of L) { k = k.getNext(); const r = k.getRange('Content'); r.hyperlink = u; r.font.bold = true; r.font.highlightColor = '#00FF00'; } await ctx.sync(); } catch { /* the address stands there as text */ }
+        const z = C.spotFor((await read()).map(x => x.text), row); return !z.reason && L.every(u => z.have.includes(C.bareUrl(u))) ? { ok: true, added: L.length } : { ok: false, reason: 'Row ' + row + ' does not show the link. Please look at it.' };
       });
     },
     async remember(name, info) {
@@ -177,7 +190,7 @@ const armed = (btn, text) => {
       const newer = shifts.find(x => x > s.shift);
       if (newer) h += '<div class="newer"><b>This document is set to an older shift. Newer one: ' + esc(C.shiftLabel(shifts[0])) + '.</b><br><span class="small">If that is the shift you are working now, open its document, then switch there.</span><div class="row" style="margin-top:8px"><button class="primary grow" data-act="switch" data-id="' + esc(shifts[0]) + '">Switch this document to it</button></div></div>';
       if (s.readOnly) h += (s.waiting ? '<div class="newer"><b>' + s.waiting + (s.waiting === 1 ? ' approved draft waits.' : ' approved drafts wait.') + '</b><br><span class="small">Scribe only reads now. Press Start pasting to put ' + (s.waiting === 1 ? 'it' : 'them') + ' into this document.</span></div>' : '') +
-        '<p class="small muted">Only reading for the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Dock gets the drafts, the upload times, colours and questions of this document. Nothing is written into it.</p>' +
+        '<p class="small muted">Only reading for the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Dock gets the drafts, the upload times, colours and questions of this document. No draft is pasted. Only a late link you approve in Dock is put under its row, in green.</p>' +
         '<div class="row"><button class="grow" data-act="now">↻ Check now</button><button class="grow" data-act="paste">Start pasting</button></div>' +
         '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>';
       else h += '<p class="small muted">Pasting drafts from the shift of <b>' + esc(C.shiftLabel(s.shift)) + '</b>. Each approved draft goes to the end of this document, one blank line apart, in the order you approved them. Checks every 20 seconds.</p>' +
@@ -189,7 +202,7 @@ const armed = (btn, text) => {
         '<div class="row" style="margin-top:6px"><button class="grow" data-act="startread"' + (shifts.length ? '' : ' disabled') + '>Only read, for monitoring</button><button data-act="refresh" title="Look for shifts again">↻</button></div>' +
         (shifts.length ? '' : '<p class="small">Both buttons are grey until there is a shift. Start the shift in Dock, then press ↻.</p>') +
         (s && s.shift ? '<div class="row" style="margin-top:6px"><button class="grow" data-act="end">End shift in Scribe</button></div>' : '') +
-        '<p class="small muted">Open the shift\'s own document first. Scribe only adds at the end; it never changes what is already there.</p>';
+        '<p class="small muted">Open the shift\'s own document first. Scribe adds drafts at the end, and a late link you approve right under the last link of its row. It never changes what is already there.</p>';
     }
     h += '</section>';
     const item = ([, x]) => '<div class="item"><span class="dot" style="background:#1a7f37"></span><span class="num">' + esc(x.row || '–') + '</span><div class="grow small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(x.title || '') + '</div><span class="small faint" style="white-space:nowrap">' + new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) + '</span></div>';

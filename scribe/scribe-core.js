@@ -61,6 +61,23 @@
     return { row, title };
   }
 
+  const bareUrl = u => String(u || '').trim().replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#]?(utm_[^&]*&?)+$/i, '').replace(/\/+$/, '').toLowerCase();
+  /**
+   * Where a late link goes: the line of the last link of that #row. lines = the text of every paragraph.
+   * { at, have } or { reason }. Anything unclear is a reason, never a guess.
+   */
+  function spotFor(lines, row) {
+    const t = lines.map(x => String(x || '').trim()), num = s => (/^#\s?(\d+)\b/.exec(s) || [])[1], heads = t.map((x, i) => num(x) === String(row) ? i : -1).filter(i => i >= 0);
+    if (!heads.length) return { reason: 'Row ' + row + ' is not in this document.' };
+    if (heads.length > 1) return { reason: 'Row ' + row + ' stands ' + heads.length + ' times in the document. Please paste the link yourself.' };
+    const link = s => /^https?:\/\/\S/i.test(s) || s === 'DPA', have = []; let at = -1, desc = false;
+    for (let i = heads[0] + 1; i < t.length; i++) {
+      const s = t[i]; if (num(s)) break; if (/^Description:/i.test(s)) desc = true;
+      if (link(s)) { at = i; have.push(...s.split(/\s+/).map(bareUrl)); } else if (at >= 0 && s) break; else if (desc && /^(Title|Update No|Previous Title):/i.test(s)) break;
+    }
+    return at < 0 ? { reason: 'No link was found under row ' + row + '. Please paste it yourself.' } : { at, have };
+  }
+
   function createScribe({ doc, queue, now = () => Date.now(), onChange = () => {} }) {
     let running = false, readOnly = false, shift = null, busy = false, lastCheck = 0, problem = '';
     let waiting = 0, live = '';
@@ -87,7 +104,7 @@
       lastBeat = now();
       try {
         if (beatSha === null) { const r = await q.read('status/scribe.json'); beatSha = r.found ? r.sha : undefined; }
-        const data = { v: 1, at: new Date(now()).toISOString(), running, readOnly, shift: shift || null, waiting, doc: doc.name() };
+        const data = { v: 1, at: new Date(now()).toISOString(), running, readOnly, links: !!doc.putLinks, shift: shift || null, waiting, doc: doc.name() };
         let r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive');
         if (r.error) { const c = await q.read('status/scribe.json'); beatSha = c.found ? c.sha : undefined; r = await q.save('status/scribe.json', data, beatSha, 'Scribe: alive'); }
         if (!r.error) beatSha = r.sha || beatSha;
@@ -169,11 +186,41 @@
       return rows;
     }
 
+    /**
+     * Late links you approved in Dock for a draft that stands in the document: addrows/<time>-d-<id>.json. Each goes right under the last link
+     * of that row, also in "Only read", because you approved this one link. Nothing else is touched. Asked twice it changes nothing: the link is there.
+     */
+    async function lateLinks(q) {
+      if (!doc.putLinks) return 0;
+      const l = await q.list('addrows'); if (l.error) return 0;
+      const names = new Set(l.items.map(x => x.name)); let n = 0;
+      for (const f of [...names].sort()) {
+        const m = /^(\d{13})-d-\w+\.json$/.exec(f); if (!m || !running || names.has(f.replace('.json', '-done.json'))) continue;
+        let out;
+        if (now() - Number(m[1]) > 10 * 60000) out = { ok: false, reason: 'late' };
+        else {
+          const r = await q.read('addrows/' + f); if (r.error || !r.found) continue;
+          const d = r.data || {}, links = (Array.isArray(d.links) ? d.links : []).map(u => String(u).trim()).filter(u => /^https?:\/\/\S+$/i.test(u)).slice(0, 8), x = allFor === doc.name() && all && all[d.row];
+          if (d.shift && d.shift !== shift) continue;                                     // another document of yours has that shift
+          if (!(Number.isInteger(d.row) && d.row > 0) || !links.length) out = { ok: false, reason: 'Something is missing in this link.' };
+          else if (x && x[1]) out = { ok: false, reason: 'The draft of row ' + d.row + ' is uploaded already, so this link is an update.' };
+          else if (x && x[2] === 'r') out = { ok: false, reason: 'Row ' + d.row + ' is marked red in the document: not required.' };
+          else try { out = await doc.putLinks(String(d.row), links); } catch (e) { out = { ok: false, reason: 'Word: ' + String(e && e.message || e).slice(0, 160) }; }
+          out.row = d.row || 0;
+        }
+        const c = await q.create('addrows/' + f.replace('.json', '-done.json'), { v: 1, ...out, at: new Date(now()).toISOString() }, 'Scribe: ' + (out.ok ? 'link in row ' + out.row : 'link not added'));
+        if (c.error) continue; n++;
+        say(out.ok ? (out.added ? 'New link put under row ' + out.row + ', green.' : 'Row ' + out.row + ' has this link already.') : 'Link not added: ' + (out.reason === 'late' ? 'it came too late.' : out.reason), out.ok ? 'pasted' : 'problem');
+      }
+      return n;
+    }
+
     async function check() {
       if (!running || !shift || busy) return;
       busy = true;
       try {
         const q = queue(); if (!q) { problem = 'No GitHub key.'; return; }
+        await lateLinks(q);
         const a = await q.list('approved/' + shift);
         if (a.error) { problem = 'Queue: ' + a.error; return; }
         const p = await q.list('pasted/' + shift);
@@ -218,7 +265,7 @@
 
     return {
       shifts, check, clean, watchUploads, totals,
-      start(id, opts) { setTimeout(() => beat(true), 0); shift = id; running = true; readOnly = !!(opts && opts.readOnly); say(readOnly ? 'Only reading this document for the shift of ' + shiftLabel(id) + '. Nothing is pasted.' : 'Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
+      start(id, opts) { setTimeout(() => beat(true), 0); shift = id; running = true; readOnly = !!(opts && opts.readOnly); say(readOnly ? 'Only reading this document for the shift of ' + shiftLabel(id) + '. No draft is pasted.' : 'Pasting drafts from the shift of ' + shiftLabel(id) + ' into this document.'); onChange(); return check(); },
       /** Switch between pasting and only reading without stopping. */
       setReadOnly(on) { if (!running || readOnly === !!on) return; readOnly = !!on; setTimeout(() => beat(true), 0); say(readOnly ? 'Only reading from now on. Approved drafts wait.' : 'Pasting again.'); onChange(); return check(); },
       stop() { running = false; setTimeout(() => beat(true), 0); say('Stopped. Nothing more is pasted until you start again.'); onChange(); },
@@ -228,7 +275,7 @@
     };
   }
 
-  const api = { createScribe, clean, shiftLabel, markOf, blockOf, colourOf };
+  const api = { createScribe, spotFor, bareUrl, clean, shiftLabel, markOf, blockOf, colourOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ScribeCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
